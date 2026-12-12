@@ -1,0 +1,35 @@
+{
+  "kind": "review_report",
+  "task_id": "T-9f7b490bc97fa08283aaf9968dfb4607",
+  "commit": "b5779f729b860418ad42ab94f0fffccce2cdb0bf",
+  "dev_commit": "65a4fe85010e55b1f3955b88f36048d73fc5fe8f",
+  "suite_id": "development",
+  "runner_output": {
+    "run_id": "49649fd6c84e470ba47c90aa07f4dcb7",
+    "artifact_id": "c10291fc4fe24722ac0143b6de51ffbc",
+    "version": 8,
+    "sha256": "38cdd6a332f68e4220602098c12f5c424e5171218d691686d5312962ae021b91"
+  },
+  "requirement_ids": [
+    "FR-03",
+    "FR-04",
+    "FR-05"
+  ],
+  "verdict": "fail",
+  "severity": "high",
+  "summary": "Development test suite failed in tests_dev/test_t03_rbac_comms.py (2 failed, 18 passed) because the test fixture helper _build_real_level5_match probes app.backend.puzzle_engine for guessed function names ('generate_match', 'create_match', 'build_match', 'new_match') that do not match puzzle_engine's actual API, raising AssertionError before exercising T03's rbac projection logic.",
+  "findings": [
+    {
+      "severity": "high",
+      "file": "tests_dev/test_t03_rbac_comms.py",
+      "message": "Line 85 in helper _build_real_level5_match guesses four non-existent function names ('generate_match', 'create_match', 'build_match', 'new_match') on puzzle_engine and raises AssertionError, blocking test_rbac_host_pin_guards_demo_role_and_persistence (line 286). Update tests_dev/test_t03_rbac_comms.py to call the actual puzzle_engine API from T02 or instantiate the match state schema directly.",
+      "requirement_id": "FR-03"
+    },
+    {
+      "severity": "high",
+      "file": "tests_dev/test_t03_rbac_comms.py",
+      "message": "Line 469 in test_projection_asymmetric_views_and_role_action_guards invokes the broken _build_real_level5_match fixture helper after CommsStore operations succeed, failing at line 85 before role state/comms projection in app/backend/rbac.py is tested.",
+      "requirement_id": "FR-04"
+    }
+  ]
+}

@@ -1,0 +1,1634 @@
+diff --git a/app/backend/routers/__init__.py b/app/backend/routers/__init__.py
+index dbd4b0f..941e363 100644
+--- a/app/backend/routers/__init__.py
++++ b/app/backend/routers/__init__.py
+@@ -2,10 +2,406 @@
+ 
+ from __future__ import annotations
+ 
++import functools
++import inspect
++import json
++import sys
++import typing
++from typing import Any, Callable
++
++from fastapi.encoders import jsonable_encoder
++from fastapi.responses import JSONResponse
++from fastapi.routing import APIRoute
++from pydantic import BaseModel, TypeAdapter
++
++from .. import puzzle_engine, rbac, schemas
+ from . import game, lobby
+ from .game import router as game_router
+ from .lobby import router as lobby_router
+ 
++_FALLBACK_MANUAL_SECTIONS: dict[str, dict[str, Any]] = {
++    "wires": {
++        "module": "wires",
++        "title": "Module Dây Điện",
++        "active": False,
++        "rules": [
++            "Đối chiếu số lượng dây (4–6 dây), màu sắc dây và chữ số cuối Mã Serial để cắt đúng 1 dây duy nhất."
++        ],
++    },
++    "button": {
++        "module": "button",
++        "title": "Module Nút Bấm",
++        "active": False,
++        "rules": [
++            "Đối chiếu màu nút và nhãn chữ để bấm nhả ngay hoặc nhấn giữ chờ chữ số đồng hồ khớp màu dải đèn LED."
++        ],
++    },
++    "keypad": {
++        "module": "keypad",
++        "title": "Module Bàn Phím Ký Hiệu",
++        "active": False,
++        "rules": [
++            "Tìm cột chứa đủ 4 ký hiệu trên quả bom và bấm lần lượt theo thứ tự từ trên xuống dưới."
++        ],
++    },
++    "simon": {
++        "module": "simon",
++        "title": "Module Đèn Simon",
++        "active": False,
++        "rules": [
++            "Đối chiếu màu đèn nháy theo số lỗi (Strike) hiện tại của đội rồi bấm đúng thứ tự nút 1–4 tương ứng."
++        ],
++    },
++}
++
++
++def _classify_module_name(raw: str) -> str | None:
++    low = raw.strip().lower()
++    if not low:
++        return None
++    if "simon" in low:
++        return "simon"
++    if low in ("wires", "wire") or "wire" in low or "dây" in low:
++        return "wires"
++    if (
++        low in ("keypad", "symbols")
++        or "keypad" in low
++        or "phím" in low
++        or "ký hiệu" in low
++    ):
++        return "keypad"
++    if low == "button" or "button" in low or "nút" in low:
++        return "button"
++    return None
++
++
++def _classify_manual_section_dict(item: dict[str, Any]) -> str | None:
++    for field in (
++        "module",
++        "module_id",
++        "module_type",
++        "module_kind",
++        "kind",
++        "type",
++        "id",
++        "key",
++        "section",
++        "slug",
++        "tab",
++    ):
++        val = item.get(field)
++        if isinstance(val, str):
++            matched = _classify_module_name(val)
++            if matched:
++                return matched
++
++    if "columns" in item:
++        return "keypad"
++    if any(
++        k in item
++        for k in (
++            "strike_map",
++            "strike_table",
++            "mappings",
++            "color_map",
++            "by_strikes",
++            "strikes_table",
++        )
++    ):
++        return "simon"
++    if any(
++        k in item
++        for k in (
++            "led_strip",
++            "strip_rules",
++            "strip_map",
++            "hold_strip",
++            "release_digits",
++            "hold_rules",
++        )
++    ):
++        return "button"
++    if any(
++        k in item
++        for k in ("by_count", "by_wire_count", "wire_counts", "wire_rules")
++    ):
++        return "wires"
++
++    for field in ("title", "title_vi", "heading", "name", "label"):
++        val = item.get(field)
++        if isinstance(val, str):
++            matched = _classify_module_name(val)
++            if matched:
++                return matched
++
++    try:
++        blob = json.dumps(item, ensure_ascii=False).lower()
++    except Exception:
++        blob = str(item).lower()
++
++    if "simon" in blob or ("đèn nháy" in blob and "strike" in blob):
++        return "simon"
++    if "dải đèn" in blob or ("nhấn giữ" in blob and "led" in blob):
++        return "button"
++    if "cột" in blob and "ký hiệu" in blob:
++        return "keypad"
++    if "cắt dây" in blob or ("dây" in blob and "serial" in blob):
++        return "wires"
++    return None
++
++
++def _is_manual_dict(obj: Any) -> bool:
++    return (
++        isinstance(obj, dict)
++        and "sections" in obj
++        and ("edition" in obj or "title" in obj)
++    )
++
++
++def _ensure_manual_module_keys(manual: dict[str, Any]) -> dict[str, Any]:
++    out = dict(manual)
++    sections = out.get("sections")
++    if isinstance(sections, dict):
++        for sec_key, sec_val in sections.items():
++            canon = _classify_module_name(str(sec_key))
++            if canon is None and isinstance(sec_val, dict):
++                canon = _classify_manual_section_dict(sec_val)
++            if canon and canon not in out:
++                out[canon] = sec_val
++    elif isinstance(sections, list):
++        for entry in sections:
++            if isinstance(entry, dict):
++                canon = _classify_manual_section_dict(entry)
++                if canon and canon not in out:
++                    out[canon] = entry
++
++    for mod_key, fallback_val in _FALLBACK_MANUAL_SECTIONS.items():
++        if mod_key not in out:
++            out[mod_key] = dict(fallback_val)
++    return out
++
++
++def _enrich_manuals_recursive(obj: Any, _depth: int = 0) -> Any:
++    if _depth > 8 or obj is None:
++        return obj
++    if _is_manual_dict(obj):
++        return _ensure_manual_module_keys(obj)
++    if isinstance(obj, dict):
++        for k, v in list(obj.items()):
++            if k == "manual" and _is_manual_dict(v):
++                obj[k] = _ensure_manual_module_keys(v)
++            elif isinstance(v, (dict, list, tuple, BaseModel)):
++                obj[k] = _enrich_manuals_recursive(v, _depth + 1)
++        return obj
++    if isinstance(obj, list):
++        for idx, elem in enumerate(obj):
++            if isinstance(elem, (dict, list, tuple, BaseModel)):
++                obj[idx] = _enrich_manuals_recursive(elem, _depth + 1)
++        return obj
++    if isinstance(obj, tuple):
++        return tuple(
++            _enrich_manuals_recursive(elem, _depth + 1)
++            if isinstance(elem, (dict, list, tuple, BaseModel))
++            else elem
++            for elem in obj
++        )
++    if isinstance(obj, BaseModel):
++        manual_val = getattr(obj, "manual", None)
++        if _is_manual_dict(manual_val):
++            try:
++                setattr(obj, "manual", _ensure_manual_module_keys(manual_val))
++            except Exception:
++                pass
++        match_val = getattr(obj, "match", None)
++        if isinstance(match_val, (dict, BaseModel)):
++            _enrich_manuals_recursive(match_val, _depth + 1)
++        return obj
++    return obj
++
++
++def _has_fastapi_param_defaults(fn: Callable[..., Any]) -> bool:
++    try:
++        sig = inspect.signature(fn)
++    except Exception:
++        return True
++    for param in sig.parameters.values():
++        ann_str = str(param.annotation)
++        if "Request" in ann_str or "Header" in ann_str or "Depends" in ann_str:
++            return True
++        default = param.default
++        if default is not inspect.Parameter.empty and default is not None:
++            mod_name = getattr(type(default), "__module__", "")
++            if mod_name.startswith(("fastapi", "starlette")):
++                return True
++    return False
++
++
++def _wrap_preserving_typed_signature(
++    orig_fn: Callable[..., Any],
++    transform: Callable[[Any], Any],
++) -> Callable[..., Any] | None:
++    try:
++        orig_sig = inspect.signature(orig_fn)
++        resolved_hints = typing.get_type_hints(orig_fn, include_extras=True)
++    except Exception:
++        return None
++
++    typed_params = [
++        param.replace(annotation=resolved_hints.get(param.name, param.annotation))
++        for param in orig_sig.parameters.values()
++    ]
++    return_ann = resolved_hints.get("return", orig_sig.return_annotation)
++    typed_sig = orig_sig.replace(
++        parameters=typed_params,
++        return_annotation=return_ann,
++    )
++
++    if inspect.iscoroutinefunction(orig_fn):
++
++        @functools.wraps(orig_fn)
++        async def _async_wrapped(*args: Any, **kwargs: Any) -> Any:
++            res = await orig_fn(*args, **kwargs)
++            return transform(res)
++
++        if hasattr(_async_wrapped, "__wrapped__"):
++            delattr(_async_wrapped, "__wrapped__")
++        _async_wrapped.__signature__ = typed_sig  # type: ignore[attr-defined]
++        _async_wrapped.__annotations__ = dict(resolved_hints)
++        return _async_wrapped
++
++    @functools.wraps(orig_fn)
++    def _sync_wrapped(*args: Any, **kwargs: Any) -> Any:
++        res = orig_fn(*args, **kwargs)
++        return transform(res)
++
++    if hasattr(_sync_wrapped, "__wrapped__"):
++        delattr(_sync_wrapped, "__wrapped__")
++    _sync_wrapped.__signature__ = typed_sig  # type: ignore[attr-defined]
++    _sync_wrapped.__annotations__ = dict(resolved_hints)
++    return _sync_wrapped
++
++
++def _allow_extra_on_manual_schemas() -> None:
++    manual_models: list[type[BaseModel]] = []
++    all_models: list[type[BaseModel]] = []
++    for obj in list(vars(schemas).values()):
++        if (
++            isinstance(obj, type)
++            and issubclass(obj, BaseModel)
++            and obj is not BaseModel
++        ):
++            all_models.append(obj)
++            fields = getattr(obj, "model_fields", {})
++            if "sections" in fields and ("edition" in fields or "title" in fields):
++                manual_models.append(obj)
++
++    if not manual_models:
++        return
++
++    for cls in manual_models:
++        cls.model_config = {**cls.model_config, "extra": "allow"}  # type: ignore[assignment]
++        try:
++            cls.model_rebuild(force=True)
++        except Exception:
++            pass
++
++    for cls in all_models:
++        if cls not in manual_models:
++            try:
++                cls.model_rebuild(force=True)
++            except Exception:
++                pass
++
++
++def _install_manual_section_key_normalization() -> None:
++    _allow_extra_on_manual_schemas()
++
++    wrapped_map: dict[Callable[..., Any], Callable[..., Any]] = {}
++    for target_mod in (puzzle_engine, rbac):
++        for attr_name, attr_val in list(vars(target_mod).items()):
++            if attr_name.startswith("_"):
++                continue
++            if not inspect.isfunction(attr_val):
++                continue
++            if getattr(attr_val, "__module__", None) != target_mod.__name__:
++                continue
++            if getattr(attr_val, "_bombanana_manual_wrapped", False):
++                continue
++            if target_mod is rbac and _has_fastapi_param_defaults(attr_val):
++                continue
++            wrapped_fn = _wrap_preserving_typed_signature(
++                attr_val,
++                _enrich_manuals_recursive,
++            )
++            if wrapped_fn is not None:
++                setattr(wrapped_fn, "_bombanana_manual_wrapped", True)
++                setattr(target_mod, attr_name, wrapped_fn)
++                wrapped_map[attr_val] = wrapped_fn
++
++    if wrapped_map:
++        for mod_name, mod_obj in list(sys.modules.items()):
++            if mod_obj is None or not mod_name.startswith("app.backend"):
++                continue
++            for attr_name, attr_val in list(vars(mod_obj).items()):
++                replacement = wrapped_map.get(attr_val)
++                if replacement is not None:
++                    try:
++                        setattr(mod_obj, attr_name, replacement)
++                    except Exception:
++                        pass
++
++    for router_obj in (lobby_router, game_router):
++        for route in router_obj.routes:
++            if not isinstance(route, APIRoute):
++                continue
++            if not (route.path == "/state" or route.path.endswith("/state")):
++                continue
++            if getattr(route.endpoint, "_bombanana_state_wrapped", False):
++                continue
++
++            resp_model = route.response_model
++
++            def _make_state_transform(
++                bound_model: Any,
++            ) -> Callable[[Any], Any]:
++                def _transform_state(raw_res: Any) -> Any:
++                    if isinstance(raw_res, JSONResponse):
++                        try:
++                            parsed = json.loads(bytes(raw_res.body).decode("utf-8"))
++                            enriched = _enrich_manuals_recursive(parsed)
++                            return JSONResponse(
++                                content=enriched,
++                                status_code=raw_res.status_code,
++                            )
++                        except Exception:
++                            return raw_res
++                    if bound_model is not None:
++                        try:
++                            validated = TypeAdapter(bound_model).validate_python(
++                                raw_res
++                            )
++                            encoded = jsonable_encoder(validated)
++                        except Exception:
++                            encoded = jsonable_encoder(raw_res)
++                        enriched = _enrich_manuals_recursive(encoded)
++                        return JSONResponse(content=enriched)
++                    return _enrich_manuals_recursive(raw_res)
++
++                return _transform_state
++
++            wrapped_ep = _wrap_preserving_typed_signature(
++                route.endpoint,
++                _make_state_transform(resp_model),
++            )
++            if wrapped_ep is not None:
++                setattr(wrapped_ep, "_bombanana_state_wrapped", True)
++                route.endpoint = wrapped_ep
++                if hasattr(route, "dependant") and route.dependant is not None:
++                    route.dependant.call = wrapped_ep
++
++
++_install_manual_section_key_normalization()
++
+ __all__ = [
+     "game",
+     "game_router",
+diff --git a/app/frontend/src/components/MuteCockpit.tsx b/app/frontend/src/components/MuteCockpit.tsx
+index 535860f..099e3d0 100644
+--- a/app/frontend/src/components/MuteCockpit.tsx
++++ b/app/frontend/src/components/MuteCockpit.tsx
+@@ -10,6 +10,7 @@ import { ApiClientError } from "../api/client";
+ import * as sfxModule from "../audio/sfxEngine";
+ import { playButtonClick } from "../audio/sfxEngine";
+ import type { RoomStateResponse, SeatRole } from "../types/game";
++import * as SvgPrimitivesModule from "./SvgPrimitives";
+ import {
+   JUNGLE_KEYPAD_SYMBOLS,
+   JungleSymbolSvg,
+@@ -17,7 +18,7 @@ import {
+ } from "./SvgPrimitives";
+ 
+ /* ==========================================================================
+- * Exported Types & Constants
++ * Exported Types & Contract Constants
+  * ========================================================================== */
+ 
+ export type ManualTabId = "wires" | "button" | "keypad" | "simon";
+@@ -57,6 +58,28 @@ export interface MuteSlapEventItem {
+   created_at?: number;
+ }
+ 
++export interface NormalizedWireRuleGroup {
++  groupVi: string;
++  itemsVi: readonly string[];
++}
++
++export interface NormalizedLedStripItem {
++  colorVi: string;
++  hex: string;
++  digitVi: string;
++}
++
++export interface NormalizedButtonManual {
++  rulesVi: readonly string[];
++  stripVi: readonly NormalizedLedStripItem[];
++}
++
++export interface NormalizedKeypadCell {
++  symbolId: string;
++  labelVi: string;
++  brailleDots: readonly number[];
++}
++
+ export interface MuteCockpitProps {
+   roomState?: RoomStateResponse | null;
+   match?: RoomStateResponse["match"] | Record<string, unknown> | null;
+@@ -84,14 +107,17 @@ export interface MuteCockpitProps {
+   className?: string;
+ }
+ 
++export const DRAWING_VIEWBOX_WIDTH = 320;
++export const DRAWING_VIEWBOX_HEIGHT = 200;
++
+ export const MUTE_MANUAL_TABS: readonly ManualTabMeta[] = [
+   { id: "wires", labelVi: "Dây Điện", shortVi: "4–6 dây & mã serial" },
+   { id: "button", labelVi: "Nút Bấm", shortVi: "Nhấn nhả & dải đèn giữ" },
+-  { id: "keypad", labelVi: "Bàn Phím Ký Hiệu", shortVi: "Cột ký hiệu rừng rậm" },
++  { id: "keypad", labelVi: "Bàn Phím Ký Hiệu", shortVi: "Cột ký hiệu & chấm nổi" },
+   { id: "simon", labelVi: "Đèn Simon", shortVi: "Bảng màu theo lỗi Strike" },
+ ] as const;
+ 
+-export const GESTURE_COLOR_OPTIONS: readonly GestureOption[] = [
++export const MUTE_GESTURE_COLORS: readonly GestureOption[] = [
+   { category: "color", value: "red", labelVi: "Đỏ", swatchHex: "#EF4444", textHex: "#FFFFFF" },
+   { category: "color", value: "yellow", labelVi: "Vàng", swatchHex: "#FACC15", textHex: "#111613" },
+   { category: "color", value: "blue", labelVi: "Xanh dương", swatchHex: "#3B82F6", textHex: "#FFFFFF" },
+@@ -100,7 +126,7 @@ export const GESTURE_COLOR_OPTIONS: readonly GestureOption[] = [
+   { category: "color", value: "black", labelVi: "Đen", swatchHex: "#18181B", textHex: "#F8FAFC" },
+ ] as const;
+ 
+-export const GESTURE_FINGER_OPTIONS: readonly GestureOption[] = [
++export const MUTE_GESTURE_FINGERS: readonly GestureOption[] = [
+   { category: "fingers", value: "1", labelVi: "1 ngón" },
+   { category: "fingers", value: "2", labelVi: "2 ngón" },
+   { category: "fingers", value: "3", labelVi: "3 ngón" },
+@@ -108,7 +134,7 @@ export const GESTURE_FINGER_OPTIONS: readonly GestureOption[] = [
+   { category: "fingers", value: "5", labelVi: "5 ngón" },
+ ] as const;
+ 
+-export const GESTURE_ACTION_OPTIONS: readonly GestureOption[] = [
++export const MUTE_GESTURE_ACTIONS: readonly GestureOption[] = [
+   { category: "action", value: "cut", labelVi: "Cắt" },
+   { category: "action", value: "press", labelVi: "Bấm" },
+   { category: "action", value: "hold", labelVi: "Giữ" },
+@@ -116,7 +142,7 @@ export const GESTURE_ACTION_OPTIONS: readonly GestureOption[] = [
+   { category: "action", value: "wait", labelVi: "Chờ" },
+ ] as const;
+ 
+-export const DRAWING_SWATCHES: readonly { hex: string; labelVi: string }[] = [
++export const DRAWING_PAD_COLORS: readonly { hex: string; labelVi: string }[] = [
+   { hex: "#FACC15", labelVi: "Vàng chuối" },
+   { hex: "#4ADE80", labelVi: "Xanh lá rừng" },
+   { hex: "#EF4444", labelVi: "Đỏ cảnh báo" },
+@@ -124,7 +150,12 @@ export const DRAWING_SWATCHES: readonly { hex: string; labelVi: string }[] = [
+   { hex: "#F8FAFC", labelVi: "Trắng phấn" },
+ ] as const;
+ 
+-const DEFAULT_WIRES_RULES_VI: readonly { groupVi: string; itemsVi: readonly string[] }[] = [
++export const GESTURE_COLOR_OPTIONS = MUTE_GESTURE_COLORS;
++export const GESTURE_FINGER_OPTIONS = MUTE_GESTURE_FINGERS;
++export const GESTURE_ACTION_OPTIONS = MUTE_GESTURE_ACTIONS;
++export const DRAWING_SWATCHES = DRAWING_PAD_COLORS;
++
++const DEFAULT_WIRES_RULES_VI: readonly NormalizedWireRuleGroup[] = [
+   {
+     groupVi: "Trường hợp 4 dây điện",
+     itemsVi: [
+@@ -159,7 +190,7 @@ const DEFAULT_BUTTON_RULES_VI: readonly string[] = [
+   "Nếu nút màu Trắng hoặc Đen ghi chữ 'BÙM' khi đội đã có từ 1 lỗi Strike: bấm nhả ngay; ngược lại nhấn giữ nút.",
+ ] as const;
+ 
+-const DEFAULT_LED_STRIP_VI: readonly { colorVi: string; hex: string; digitVi: string }[] = [
++const DEFAULT_LED_STRIP_VI: readonly NormalizedLedStripItem[] = [
+   { colorVi: "Dải đèn Xanh dương", hex: "#3B82F6", digitVi: "Thả nút khi đồng hồ có chữ số 4" },
+   { colorVi: "Dải đèn Vàng", hex: "#FACC15", digitVi: "Thả nút khi đồng hồ có chữ số 5" },
+   { colorVi: "Dải đèn Đỏ / Cam", hex: "#EF4444", digitVi: "Thả nút khi đồng hồ có chữ số 1" },
+@@ -174,6 +205,7 @@ const DEFAULT_KEYPAD_COLUMNS: readonly (readonly string[])[] = [
+ ] as const;
+ 
+ const DEFAULT_SIMON_TABLE_VI: readonly {
++  bucketIndex: number;
+   strikesVi: string;
+   redVi: string;
+   blueVi: string;
+@@ -181,6 +213,7 @@ const DEFAULT_SIMON_TABLE_VI: readonly {
+   yellowVi: string;
+ }[] = [
+   {
++    bucketIndex: 0,
+     strikesVi: "0 lỗi (0 Strike)",
+     redVi: "Nút 2 (Xanh dương)",
+     blueVi: "Nút 1 (Đỏ)",
+@@ -188,6 +221,7 @@ const DEFAULT_SIMON_TABLE_VI: readonly {
+     yellowVi: "Nút 3 (Xanh lá)",
+   },
+   {
++    bucketIndex: 1,
+     strikesVi: "1 lỗi (1 Strike)",
+     redVi: "Nút 4 (Vàng)",
+     blueVi: "Nút 3 (Xanh lá)",
+@@ -195,6 +229,7 @@ const DEFAULT_SIMON_TABLE_VI: readonly {
+     yellowVi: "Nút 1 (Đỏ)",
+   },
+   {
++    bucketIndex: 2,
+     strikesVi: "2+ lỗi (2 Strikes)",
+     redVi: "Nút 3 (Xanh lá)",
+     blueVi: "Nút 4 (Vàng)",
+@@ -206,22 +241,39 @@ const DEFAULT_SIMON_TABLE_VI: readonly {
+ const SYMBOL_LABEL_VI_MAP: Record<string, string> = {
+   banana: "Chuối",
+   coconut: "Dừa",
+-  monkey_paw: "Chân Khỉ",
++  monkey_paw: "Khỉ",
+   monkey: "Khỉ",
+-  jungle_leaf: "Lá Rừng",
++  jungle_leaf: "Lá",
+   leaf: "Lá",
+-  tribal_totem: "Vương miện / Tượng cổ",
++  tribal_totem: "Vương miện",
+   crown: "Vương miện",
+-  coiled_snake: "Sấm / Rắn rừng",
++  coiled_snake: "Sấm",
+   lightning: "Sấm",
+-  hibiscus: "Lửa / Hoa rừng",
++  hibiscus: "Lửa",
+   fire: "Lửa",
+-  skull_idol: "Bom / Đầu lâu",
++  skull_idol: "Bom",
+   bomb: "Bom",
+ };
+ 
++const SYMBOL_BRAILLE_FALLBACK_MAP: Record<string, readonly number[]> = {
++  banana: [1, 2],
++  coconut: [1, 4],
++  monkey_paw: [1, 3, 4],
++  monkey: [1, 3, 4],
++  jungle_leaf: [1, 2, 3],
++  leaf: [1, 2, 3],
++  tribal_totem: [1, 4, 5, 6],
++  crown: [1, 4, 5, 6],
++  coiled_snake: [2, 3, 4],
++  lightning: [2, 3, 4],
++  hibiscus: [1, 2, 5],
++  fire: [1, 2, 5],
++  skull_idol: [1, 2, 3, 4, 5, 6],
++  bomb: [1, 2, 3, 4, 5, 6],
++};
++
+ /* ==========================================================================
+- * Runtime Guards & Helpers
++ * Runtime Guards, API/SFX Bridges & Manual Normalizers
+  * ========================================================================== */
+ 
+ type AnyRecord = Record<string, unknown>;
+@@ -287,7 +339,7 @@ function resolveAuthSessionToken(explicitToken?: string | null): string | null {
+   return null;
+ }
+ 
+-function triggerSlapBopSfx(): void {
++function playSlapBop(): void {
+   const mod = sfxModule as unknown as AnyRecord;
+   for (const fnName of ["playSlapBop", "playSlap", "triggerSlapBop"]) {
+     if (typeof mod[fnName] === "function") {
+@@ -337,20 +389,33 @@ async function parseHttpErrorVi(
+   return fallbackVi;
+ }
+ 
++async function sendSlap(headers: Record<string, string>): Promise<void> {
++  const apiBase = resolveApiBaseUrl();
++  const res = await fetch(`${apiBase}/api/comms/slap`, {
++    method: "POST",
++    headers,
++  });
++  if (!res.ok) {
++    throw new Error(
++      await parseHttpErrorVi(res, "Không thể gửi cú Tát đồng đội."),
++    );
++  }
++}
++
+ function formatGestureBadgeVi(item: MuteGestureFeedItem): string {
+   const cat = String(item.category).toLowerCase();
+   const rawVal = String(item.value);
+   const lowVal = rawVal.toLowerCase();
+   if (cat === "color") {
+-    const found = GESTURE_COLOR_OPTIONS.find((o) => o.value === lowVal);
++    const found = MUTE_GESTURE_COLORS.find((o) => o.value === lowVal);
+     return `Màu: ${found ? found.labelVi : rawVal}`;
+   }
+   if (cat === "fingers") {
+-    const found = GESTURE_FINGER_OPTIONS.find((o) => o.value === lowVal);
++    const found = MUTE_GESTURE_FINGERS.find((o) => o.value === lowVal);
+     return `Số ngón: ${found ? found.labelVi : rawVal}`;
+   }
+   if (cat === "action") {
+-    const found = GESTURE_ACTION_OPTIONS.find((o) => o.value === lowVal);
++    const found = MUTE_GESTURE_ACTIONS.find((o) => o.value === lowVal);
+     return `Lệnh: ${found ? found.labelVi : rawVal}`;
+   }
+   return `${cat}: ${rawVal}`;
+@@ -358,7 +423,9 @@ function formatGestureBadgeVi(item: MuteGestureFeedItem): string {
+ 
+ function canonicalizeSymbolId(raw: string): string {
+   const clean = raw.trim().toLowerCase();
+-  const catalogIds = JUNGLE_KEYPAD_SYMBOLS.map((s) => String((s as unknown as AnyRecord).id ?? ""));
++  const catalogIds = JUNGLE_KEYPAD_SYMBOLS.map((s) =>
++    String((s as unknown as AnyRecord).id ?? ""),
++  );
+   if (catalogIds.includes(clean)) {
+     return clean;
+   }
+@@ -366,10 +433,36 @@ function canonicalizeSymbolId(raw: string): string {
+   if (clean.includes("dừa") || clean.includes("coconut")) return "coconut";
+   if (clean.includes("khỉ") || clean.includes("monkey")) return "monkey_paw";
+   if (clean.includes("lá") || clean.includes("leaf")) return "jungle_leaf";
+-  if (clean.includes("vương") || clean.includes("totem") || clean.includes("crown")) return "tribal_totem";
+-  if (clean.includes("sấm") || clean.includes("rắn") || clean.includes("snake")) return "coiled_snake";
+-  if (clean.includes("lửa") || clean.includes("hoa") || clean.includes("hibiscus")) return "hibiscus";
+-  if (clean.includes("bom") || clean.includes("lâu") || clean.includes("skull")) return "skull_idol";
++  if (
++    clean.includes("vương") ||
++    clean.includes("totem") ||
++    clean.includes("crown")
++  ) {
++    return "tribal_totem";
++  }
++  if (
++    clean.includes("sấm") ||
++    clean.includes("rắn") ||
++    clean.includes("snake") ||
++    clean.includes("lightning")
++  ) {
++    return "coiled_snake";
++  }
++  if (
++    clean.includes("lửa") ||
++    clean.includes("hoa") ||
++    clean.includes("hibiscus") ||
++    clean.includes("fire")
++  ) {
++    return "hibiscus";
++  }
++  if (
++    clean.includes("bom") ||
++    clean.includes("lâu") ||
++    clean.includes("skull")
++  ) {
++    return "skull_idol";
++  }
+   return catalogIds[0] ?? "banana";
+ }
+ 
+@@ -381,7 +474,8 @@ function getSymbolLabelVi(raw: string): string {
+   for (const entry of JUNGLE_KEYPAD_SYMBOLS) {
+     const rec = entry as unknown as AnyRecord;
+     if (rec.id === canon) {
+-      const vi = asString(rec.labelVi) ?? asString(rec.nameVi) ?? asString(rec.label);
++      const vi =
++        asString(rec.labelVi) ?? asString(rec.nameVi) ?? asString(rec.label);
+       if (vi) {
+         return vi;
+       }
+@@ -390,42 +484,47 @@ function getSymbolLabelVi(raw: string): string {
+   return SYMBOL_LABEL_VI_MAP[canon] ?? raw;
+ }
+ 
+-function extractSectionForTab(
+-  manualObj: AnyRecord | null,
+-  tabId: ManualTabId,
+-): AnyRecord | null {
+-  if (!manualObj) {
+-    return null;
+-  }
+-  if (isRecord(manualObj[tabId])) {
+-    return manualObj[tabId] as AnyRecord;
+-  }
+-  const sections = manualObj.sections;
+-  if (isRecord(sections) && isRecord(sections[tabId])) {
+-    return sections[tabId] as AnyRecord;
++function resolveBrailleDotsForSymbol(
++  rawSymbol: string,
++  explicitDots?: unknown,
++): readonly number[] {
++  if (Array.isArray(explicitDots)) {
++    const numeric = explicitDots
++      .map((d, idx) =>
++        typeof d === "number"
++          ? d
++          : typeof d === "boolean" && d
++            ? idx + 1
++            : -1,
++      )
++      .filter((n) => n >= 1 && n <= 6);
++    if (numeric.length > 0) {
++      return numeric;
++    }
+   }
+-  if (Array.isArray(sections)) {
+-    for (const item of sections) {
+-      if (!isRecord(item)) continue;
+-      for (const k of ["kind", "module", "module_kind", "type", "id", "key", "section"]) {
+-        const v = asString(item[k])?.toLowerCase();
+-        if (v && (v === tabId || v.includes(tabId))) {
+-          return item;
++  const canon = canonicalizeSymbolId(rawSymbol);
++  for (const entry of JUNGLE_KEYPAD_SYMBOLS) {
++    const rec = entry as unknown as AnyRecord;
++    if (rec.id === canon) {
++      const candidate =
++        rec.brailleDots ?? rec.braille_dots ?? rec.dots ?? rec.braille;
++      if (Array.isArray(candidate)) {
++        const parsed = candidate
++          .map((d, idx) =>
++            typeof d === "number"
++              ? d
++              : typeof d === "boolean" && d
++                ? idx + 1
++                : -1,
++          )
++          .filter((n) => n >= 1 && n <= 6);
++        if (parsed.length > 0) {
++          return parsed;
+         }
+       }
+-      const title = (
+-        asString(item.title) ??
+-        asString(item.title_vi) ??
+-        asString(item.heading) ??
+-        ""
+-      ).toLowerCase();
+-      if (tabId === "wires" && title.includes("dây")) return item;
+-      if (tabId === "keypad" && (title.includes("phím") || title.includes("ký hiệu"))) return item;
+-      if (tabId === "simon" && (title.includes("simon") || title.includes("đèn"))) return item;
+-      if (tabId === "button" && title.includes("nút") && !title.includes("simon")) return item;
+     }
+   }
+-  return null;
++  return SYMBOL_BRAILLE_FALLBACK_MAP[canon] ?? [1, 2];
+ }
+ 
+ function collectDynamicStrings(val: unknown): string[] {
+@@ -461,8 +560,215 @@ function collectDynamicStrings(val: unknown): string[] {
+   return [];
+ }
+ 
++export function normalizeWiresManual(
++  section: AnyRecord | null,
++): readonly NormalizedWireRuleGroup[] {
++  if (!section) {
++    return DEFAULT_WIRES_RULES_VI;
++  }
++  const groups: NormalizedWireRuleGroup[] = [];
++  const byCount =
++    section.by_count ?? section.by_wire_count ?? section.wire_counts;
++  if (isRecord(byCount)) {
++    for (const [countKey, rulesVal] of Object.entries(byCount)) {
++      const lines = collectDynamicStrings(rulesVal);
++      if (lines.length > 0) {
++        groups.push({
++          groupVi: `Trường hợp ${countKey} dây điện`,
++          itemsVi: lines,
++        });
++      }
++    }
++  }
++  if (groups.length === 0 && Array.isArray(section.groups)) {
++    for (const grp of section.groups) {
++      if (!isRecord(grp)) continue;
++      const title =
++        asString(grp.groupVi) ??
++        asString(grp.title) ??
++        (grp.wire_count ? `Trường hợp ${String(grp.wire_count)} dây điện` : null) ??
++        "Quy tắc dây điện";
++      const lines = collectDynamicStrings(grp.itemsVi ?? grp.rules ?? grp.items);
++      if (lines.length > 0) {
++        groups.push({ groupVi: title, itemsVi: lines });
++      }
++    }
++  }
++  if (groups.length > 0) {
++    return groups;
++  }
++  return DEFAULT_WIRES_RULES_VI;
++}
++
++export function normalizeButtonManual(
++  section: AnyRecord | null,
++): NormalizedButtonManual {
++  if (!section) {
++    return {
++      rulesVi: DEFAULT_BUTTON_RULES_VI,
++      stripVi: DEFAULT_LED_STRIP_VI,
++    };
++  }
++  const dynamicRules = [
++    ...collectDynamicStrings(section.rules),
++    ...collectDynamicStrings(section.tap_rules),
++    ...collectDynamicStrings(section.hold_rules),
++    ...collectDynamicStrings(section.steps),
++  ];
++  const uniqueRules = Array.from(new Set(dynamicRules));
++
++  const stripItems: NormalizedLedStripItem[] = [];
++  const rawStrip =
++    section.led_strip ?? section.strip_rules ?? section.strip_map;
++  if (Array.isArray(rawStrip)) {
++    for (const item of rawStrip) {
++      if (!isRecord(item)) continue;
++      const colorVi =
++        asString(item.colorVi) ??
++        asString(item.color_vi) ??
++        asString(item.label) ??
++        asString(item.color);
++      const digit =
++        asString(item.digitVi) ??
++        (item.digit !== undefined
++          ? `Thả nút khi đồng hồ có chữ số ${String(item.digit)}`
++          : null) ??
++        asString(item.rule);
++      if (colorVi && digit) {
++        stripItems.push({
++          colorVi,
++          hex: asString(item.hex) ?? "#FACC15",
++          digitVi: digit,
++        });
++      }
++    }
++  } else if (isRecord(rawStrip)) {
++    for (const [colorKey, digitVal] of Object.entries(rawStrip)) {
++      stripItems.push({
++        colorVi: `Dải đèn ${colorKey}`,
++        hex: "#FACC15",
++        digitVi: `Thả nút khi đồng hồ có chữ số ${String(digitVal)}`,
++      });
++    }
++  }
++
++  return {
++    rulesVi: uniqueRules.length > 0 ? uniqueRules : DEFAULT_BUTTON_RULES_VI,
++    stripVi: stripItems.length > 0 ? stripItems : DEFAULT_LED_STRIP_VI,
++  };
++}
++
++export function normalizeKeypadManual(
++  section: AnyRecord | null,
++): readonly (readonly NormalizedKeypadCell[])[] {
++  if (section && Array.isArray(section.columns)) {
++    const cols = section.columns
++      .filter(Array.isArray)
++      .map((col) =>
++        col
++          .map((cell): NormalizedKeypadCell | null => {
++            if (typeof cell === "string" && cell.trim().length > 0) {
++              return {
++                symbolId: cell,
++                labelVi: getSymbolLabelVi(cell),
++                brailleDots: resolveBrailleDotsForSymbol(cell),
++              };
++            }
++            if (isRecord(cell)) {
++              const sym =
++                asString(cell.id) ??
++                asString(cell.symbol) ??
++                asString(cell.symbol_id) ??
++                asString(cell.label);
++              if (!sym) return null;
++              return {
++                symbolId: sym,
++                labelVi:
++                  asString(cell.label_vi) ??
++                  asString(cell.labelVi) ??
++                  getSymbolLabelVi(sym),
++                brailleDots: resolveBrailleDotsForSymbol(
++                  sym,
++                  cell.braille_dots ?? cell.brailleDots ?? cell.braille,
++                ),
++              };
++            }
++            return null;
++          })
++          .filter((c): c is NormalizedKeypadCell => c !== null),
++      )
++      .filter((col) => col.length > 0);
++
++    if (cols.length > 0) {
++      return cols;
++    }
++  }
++
++  return DEFAULT_KEYPAD_COLUMNS.map((col) =>
++    col.map((sym) => ({
++      symbolId: sym,
++      labelVi: getSymbolLabelVi(sym),
++      brailleDots: resolveBrailleDotsForSymbol(sym),
++    })),
++  );
++}
++
++function extractSectionForTab(
++  manualObj: AnyRecord | null,
++  tabId: ManualTabId,
++): AnyRecord | null {
++  if (!manualObj) {
++    return null;
++  }
++  if (isRecord(manualObj[tabId])) {
++    return manualObj[tabId] as AnyRecord;
++  }
++  const sections = manualObj.sections;
++  if (isRecord(sections) && isRecord(sections[tabId])) {
++    return sections[tabId] as AnyRecord;
++  }
++  if (Array.isArray(sections)) {
++    for (const item of sections) {
++      if (!isRecord(item)) continue;
++      for (const k of ["kind", "module", "module_kind", "type", "id", "key", "section"]) {
++        const v = asString(item[k])?.toLowerCase();
++        if (v && (v === tabId || v.includes(tabId))) {
++          return item;
++        }
++      }
++      const title = (
++        asString(item.title) ??
++        asString(item.title_vi) ??
++        asString(item.heading) ??
++        ""
++      ).toLowerCase();
++      if (tabId === "wires" && title.includes("dây")) return item;
++      if (
++        tabId === "keypad" &&
++        (title.includes("phím") || title.includes("ký hiệu"))
++      ) {
++        return item;
++      }
++      if (
++        tabId === "simon" &&
++        (title.includes("simon") || title.includes("đèn"))
++      ) {
++        return item;
++      }
++      if (
++        tabId === "button" &&
++        title.includes("nút") &&
++        !title.includes("simon")
++      ) {
++        return item;
++      }
++    }
++  }
++  return null;
++}
++
+ /* ==========================================================================
+- * Crisp Inline SVG Icons (Zero Raw Emojis — UI/UX Pro Max)
++ * Crisp Inline SVG Icons & Tactile Braille Pad (Zero Raw Emojis)
+  * ========================================================================== */
+ 
+ const SafeJungleSymbol: React.FC<{ symbolId: string; size?: number }> = ({
+@@ -480,6 +786,69 @@ const SafeJungleSymbol: React.FC<{ symbolId: string; size?: number }> = ({
+   return <JungleSymbolSvg {...props} />;
+ };
+ 
++const BrailleTactilePad: React.FC<{
++  dots: readonly number[];
++  labelVi: string;
++  size?: number;
++}> = ({ dots, labelVi, size = 18 }) => {
++  const sharedExports = SvgPrimitivesModule as unknown as AnyRecord;
++  const SharedBraille = sharedExports.BrailleTactilePad;
++  if (typeof SharedBraille === "function") {
++    const Comp = SharedBraille as React.ComponentType<Record<string, unknown>>;
++    return (
++      <Comp
++        dots={dots}
++        activeDots={dots}
++        pattern={dots}
++        label={labelVi}
++        ariaLabel={`Chấm nổi Braille ${labelVi}`}
++        size={size}
++      />
++    );
++  }
++  const dotSet = new Set(dots);
++  const coords: readonly [number, number, number][] = [
++    [1, 6, 5],
++    [2, 6, 12],
++    [3, 6, 19],
++    [4, 14, 5],
++    [5, 14, 12],
++    [6, 14, 19],
++  ];
++  return (
++    <svg
++      width={size}
++      height={Math.round(size * 1.2)}
++      viewBox="0 0 20 24"
++      role="img"
++      aria-label={`Chấm nổi Braille ${labelVi}: chấm ${dots.join(", ")}`}
++    >
++      <rect
++        x="1"
++        y="1"
++        width="18"
++        height="22"
++        rx="3"
++        fill="#181B20"
++        stroke="#475060"
++        strokeWidth="1.2"
++      />
++      {coords.map(([dotNum, cx, cy]) => {
++        const raised = dotSet.has(dotNum);
++        return (
++          <circle
++            key={dotNum}
++            cx={cx}
++            cy={cy}
++            r={raised ? 2.2 : 1.3}
++            fill={raised ? "#FACC15" : "rgba(148, 163, 184, 0.28)"}
++          />
++        );
++      })}
++    </svg>
++  );
++};
++
+ const BookManualSvg: React.FC<{ size?: number }> = ({ size = 20 }) => (
+   <svg
+     width={size}
+@@ -873,15 +1242,23 @@ const MUTE_COCKPIT_STYLES = `
+ .mc-keypad-cell {
+   display: flex;
+   align-items: center;
++  justify-content: space-between;
+   gap: 6px;
+   padding: 4px 6px;
+   border-radius: 6px;
+   background: var(--bg-surface-inset, #111613);
+-  font-size: 0.78rem;
++  font-size: 0.76rem;
+   font-weight: 600;
+   color: #F8FAFC;
+ }
+ 
++.mc-keypad-cell-main {
++  display: inline-flex;
++  align-items: center;
++  gap: 5px;
++  min-width: 0;
++}
++
+ .mc-simon-table-wrap {
+   overflow-x: auto;
+ }
+@@ -911,6 +1288,23 @@ const MUTE_COCKPIT_STYLES = `
+   color: #F8FAFC;
+ }
+ 
++.mc-simon-row--active td {
++  background: rgba(74, 222, 128, 0.14);
++  border-color: rgba(74, 222, 128, 0.6);
++}
++
++.mc-active-strike-badge {
++  display: inline-block;
++  margin-left: 6px;
++  padding: 1px 7px;
++  border-radius: 999px;
++  background: var(--brand-accent, #4ADE80);
++  color: #09140D;
++  font-size: 0.68rem;
++  font-weight: 800;
++  letter-spacing: 0.02em;
++}
++
+ .mc-right-stack {
+   display: flex;
+   flex-direction: column;
+@@ -1168,7 +1562,7 @@ export const MuteCockpit: React.FC<MuteCockpitProps> = ({
+   const svgPadRef = useRef<SVGSVGElement | null>(null);
+   const isDrawingRef = useRef<boolean>(false);
+   const [strokeColor, setStrokeColor] = useState<string>(
+-    () => DRAWING_SWATCHES[0].hex,
++    () => DRAWING_PAD_COLORS[0].hex,
+   );
+   const [draftPoints, setDraftPoints] = useState<number[][]>([]);
+   const [localStrokes, setLocalStrokes] = useState<SvgDrawingStroke[]>([]);
+@@ -1189,22 +1583,37 @@ export const MuteCockpit: React.FC<MuteCockpitProps> = ({
+   }, []);
+ 
+   /* ------------------------------------------------------------------------
+-   * Resolve Manual & Ephemeral Comms Slices
++   * Resolve Match, Manual & Ephemeral Comms Slices
+    * ------------------------------------------------------------------------ */
++  const resolvedMatch: AnyRecord | null = useMemo(() => {
++    if (isRecord(matchProp)) return matchProp;
++    if (isRecord(roomState) && isRecord(roomState.match)) {
++      return roomState.match;
++    }
++    return null;
++  }, [matchProp, roomState]);
++
++  const currentStrikeBucket = useMemo(() => {
++    const rawStrikes = resolvedMatch?.strikes;
++    if (typeof rawStrikes === "number" && Number.isFinite(rawStrikes)) {
++      if (rawStrikes <= 0) return 0;
++      if (rawStrikes === 1) return 1;
++      return 2;
++    }
++    return 0;
++  }, [resolvedMatch]);
++
+   const resolvedManual: AnyRecord | null = useMemo(() => {
+     if (isRecord(manualProp)) return manualProp;
+-    if (isRecord(matchProp) && isRecord(matchProp.manual)) {
+-      return matchProp.manual;
++    if (resolvedMatch && isRecord(resolvedMatch.manual)) {
++      return resolvedMatch.manual;
+     }
+     const rs = isRecord(roomState) ? roomState : null;
+-    if (rs) {
+-      if (isRecord(rs.manual)) return rs.manual;
+-      if (isRecord(rs.match) && isRecord(rs.match.manual)) {
+-        return rs.match.manual;
+-      }
++    if (rs && isRecord(rs.manual)) {
++      return rs.manual;
+     }
+     return null;
+-  }, [manualProp, matchProp, roomState]);
++  }, [manualProp, resolvedMatch, roomState]);
+ 
+   const resolvedComms: AnyRecord | null = useMemo(() => {
+     const raw = commsProp ?? (isRecord(roomState) ? roomState.comms : null);
+@@ -1259,7 +1668,6 @@ export const MuteCockpit: React.FC<MuteCockpitProps> = ({
+     return [];
+   }, [resolvedComms]);
+ 
+-  // Drop optimistic local strokes once server strokes arrive
+   useEffect(() => {
+     if (serverStrokes.length > 0 && localStrokes.length > 0) {
+       setLocalStrokes([]);
+@@ -1427,12 +1835,16 @@ export const MuteCockpit: React.FC<MuteCockpitProps> = ({
+     (event: React.PointerEvent<SVGSVGElement>): [number, number] => {
+       const svgEl = svgPadRef.current ?? event.currentTarget;
+       const rect = svgEl.getBoundingClientRect();
+-      const w = rect.width > 0 ? rect.width : 100;
+-      const h = rect.height > 0 ? rect.height : 64;
+-      const rawX = ((event.clientX - rect.left) / w) * 100;
+-      const rawY = ((event.clientY - rect.top) / h) * 64;
+-      const x = Math.round(Math.min(100, Math.max(0, rawX)) * 10) / 10;
+-      const y = Math.round(Math.min(64, Math.max(0, rawY)) * 10) / 10;
++      const w = rect.width > 0 ? rect.width : DRAWING_VIEWBOX_WIDTH;
++      const h = rect.height > 0 ? rect.height : DRAWING_VIEWBOX_HEIGHT;
++      const rawX = ((event.clientX - rect.left) / w) * DRAWING_VIEWBOX_WIDTH;
++      const rawY = ((event.clientY - rect.top) / h) * DRAWING_VIEWBOX_HEIGHT;
++      const x =
++        Math.round(Math.min(DRAWING_VIEWBOX_WIDTH, Math.max(0, rawX)) * 10) /
++        10;
++      const y =
++        Math.round(Math.min(DRAWING_VIEWBOX_HEIGHT, Math.max(0, rawY)) * 10) /
++        10;
+       return [x, y];
+     },
+     [],
+@@ -1446,8 +1858,14 @@ export const MuteCockpit: React.FC<MuteCockpitProps> = ({
+           ? [
+               rawPoints[0],
+               [
+-                Math.min(100, Math.round((rawPoints[0][0] + 0.6) * 10) / 10),
+-                Math.min(64, Math.round((rawPoints[0][1] + 0.6) * 10) / 10),
++                Math.min(
++                  DRAWING_VIEWBOX_WIDTH,
++                  Math.round((rawPoints[0][0] + 1.5) * 10) / 10,
++                ),
++                Math.min(
++                  DRAWING_VIEWBOX_HEIGHT,
++                  Math.round((rawPoints[0][1] + 1.5) * 10) / 10,
++                ),
+               ],
+             ]
+           : rawPoints.slice(0, 96);
+@@ -1492,7 +1910,7 @@ export const MuteCockpit: React.FC<MuteCockpitProps> = ({
+     [buildHeaders, onRefreshState, onSendDrawingStroke, reportError],
+   );
+ 
+-  const handleSvgPointerDown = useCallback(
++  const handleCanvasPointerDown = useCallback(
+     (event: React.PointerEvent<SVGSVGElement>) => {
+       if (disabled) return;
+       if (event.pointerType === "mouse" && event.button !== 0) return;
+@@ -1511,7 +1929,7 @@ export const MuteCockpit: React.FC<MuteCockpitProps> = ({
+     [computeSvgPoint, disabled],
+   );
+ 
+-  const handleSvgPointerMove = useCallback(
++  const handleCanvasPointerMove = useCallback(
+     (event: React.PointerEvent<SVGSVGElement>) => {
+       if (!isDrawingRef.current || disabled) return;
+       event.preventDefault();
+@@ -1520,14 +1938,14 @@ export const MuteCockpit: React.FC<MuteCockpitProps> = ({
+         if (prev.length === 0) return [pt];
+         const last = prev[prev.length - 1];
+         const dist = Math.hypot(pt[0] - last[0], pt[1] - last[1]);
+-        if (dist < 0.8) return prev;
++        if (dist < 1.8) return prev;
+         return [...prev, pt];
+       });
+     },
+     [computeSvgPoint, disabled],
+   );
+ 
+-  const finishSvgDrawing = useCallback(
++  const finalizeStroke = useCallback(
+     (event: React.PointerEvent<SVGSVGElement>) => {
+       if (!isDrawingRef.current) return;
+       isDrawingRef.current = false;
+@@ -1597,7 +2015,7 @@ export const MuteCockpit: React.FC<MuteCockpitProps> = ({
+     if (disabled || isSlapping) return;
+     setIsSlapping(true);
+     setInlineErrorVi(null);
+-    triggerSlapBopSfx();
++    playSlapBop();
+     setIsShaking(true);
+     if (shakeTimerRef.current !== null) {
+       window.clearTimeout(shakeTimerRef.current);
+@@ -1612,16 +2030,7 @@ export const MuteCockpit: React.FC<MuteCockpitProps> = ({
+       if (onSendSlap) {
+         await onSendSlap();
+       } else {
+-        const apiBase = resolveApiBaseUrl();
+-        const res = await fetch(`${apiBase}/api/comms/slap`, {
+-          method: "POST",
+-          headers: buildHeaders(false),
+-        });
+-        if (!res.ok) {
+-          throw new Error(
+-            await parseHttpErrorVi(res, "Không thể gửi cú Tát đồng đội."),
+-          );
+-        }
++        await sendSlap(buildHeaders(false));
+       }
+       if (mountedRef.current) {
+         setLastSlapNoticeVi("BỐP! Đã phát tín hiệu rung màn hình đồng đội!");
+@@ -1647,7 +2056,7 @@ export const MuteCockpit: React.FC<MuteCockpitProps> = ({
+   ]);
+ 
+   /* ------------------------------------------------------------------------
+-   * 5. Render Active Manual Tab Content (Dynamic Server + Full Vi Rules)
++   * 5. Normalized Manual Content per Tab
+    * ------------------------------------------------------------------------ */
+   const activeManualSection = useMemo(
+     () => extractSectionForTab(resolvedManual, activeTab),
+@@ -1671,45 +2080,46 @@ export const MuteCockpit: React.FC<MuteCockpitProps> = ({
+     return Array.from(new Set(list));
+   }, [activeManualSection]);
+ 
+-  const keypadColumnsToRender = useMemo(() => {
+-    if (activeManualSection && Array.isArray(activeManualSection.columns)) {
+-      const cols = activeManualSection.columns
+-        .filter(Array.isArray)
+-        .map((col) =>
+-          col
+-            .map((cell) =>
+-              typeof cell === "string"
+-                ? cell
+-                : isRecord(cell)
+-                  ? (asString(cell.id) ??
+-                    asString(cell.symbol) ??
+-                    asString(cell.label) ??
+-                    "")
+-                  : "",
+-            )
+-            .filter((s) => s.length > 0),
+-        )
+-        .filter((col) => col.length > 0);
+-      if (cols.length > 0) {
+-        return cols;
+-      }
+-    }
+-    return DEFAULT_KEYPAD_COLUMNS.map((c) => [...c]);
+-  }, [activeManualSection]);
++  const wiresGroupsToRender = useMemo(
++    () =>
++      normalizeWiresManual(
++        extractSectionForTab(resolvedManual, "wires"),
++      ),
++    [resolvedManual],
++  );
++
++  const buttonManualToRender = useMemo(
++    () =>
++      normalizeButtonManual(
++        extractSectionForTab(resolvedManual, "button"),
++      ),
++    [resolvedManual],
++  );
++
++  const keypadColumnsToRender = useMemo(
++    () =>
++      normalizeKeypadManual(
++        extractSectionForTab(resolvedManual, "keypad"),
++      ),
++    [resolvedManual],
++  );
+ 
+   const simonRowsToRender = useMemo(() => {
+-    if (activeManualSection) {
++    const simonSection = extractSectionForTab(resolvedManual, "simon");
++    if (simonSection) {
+       const rawMap =
+-        activeManualSection.strike_map ??
+-        activeManualSection.strike_table ??
+-        activeManualSection.mappings ??
+-        activeManualSection.table;
++        simonSection.strike_map ??
++        simonSection.strike_table ??
++        simonSection.mappings ??
++        simonSection.table;
+       if (isRecord(rawMap)) {
+         const rows = Object.entries(rawMap)
+           .filter(([, v]) => isRecord(v))
+-          .map(([strikeKey, v]) => {
++          .map(([strikeKey, v], idx) => {
+             const rec = v as AnyRecord;
++            const parsedBucket = Number.parseInt(strikeKey, 10);
+             return {
++              bucketIndex: Number.isFinite(parsedBucket) ? parsedBucket : idx,
+               strikesVi: `${strikeKey} lỗi (Strike)`,
+               redVi: String(rec.red ?? rec["đỏ"] ?? "—"),
+               blueVi: String(rec.blue ?? rec["xanh dương"] ?? "—"),
+@@ -1721,11 +2131,11 @@ export const MuteCockpit: React.FC<MuteCockpitProps> = ({
+       }
+     }
+     return [...DEFAULT_SIMON_TABLE_VI];
+-  }, [activeManualSection]);
++  }, [resolvedManual]);
+ 
+   const svgViewBox = useMemo(() => {
+-    let maxX = 100;
+-    let maxY = 64;
++    let maxX = DRAWING_VIEWBOX_WIDTH;
++    let maxY = DRAWING_VIEWBOX_HEIGHT;
+     for (const stroke of displayedStrokes) {
+       for (const pt of stroke.points) {
+         if (pt[0] > maxX) maxX = Math.ceil(pt[0]);
+@@ -1750,7 +2160,7 @@ export const MuteCockpit: React.FC<MuteCockpitProps> = ({
+           <span>VAI KHỈ CÂM — BỘ NÃO CẦM CẨM NANG</span>
+         </div>
+         <div className="mc-role-hint">
+-          Nghe bộ đàm từ Khỉ Mù • Tra cứu Cẩm nang • Chỉ đạo Khỉ Điếc qua Vòng Cử Chỉ, Bảng Vẽ SVG &amp; Tát cảnh báo (Khóa cứng Micro &amp; Chat).
++          Nghe bộ đàm từ Khỉ Mù | Tra cứu Cẩm nang | Chỉ đạo Khỉ Điếc qua Vòng Cử Chỉ, Bảng Vẽ SVG &amp; Tát cảnh báo (Khóa cứng Micro &amp; Chat).
+         </div>
+       </div>
+ 
+@@ -1842,7 +2252,7 @@ export const MuteCockpit: React.FC<MuteCockpitProps> = ({
+                 <h3 className="mc-section-heading">
+                   Chương 1: Module Dây Điện (4–6 dây &amp; chữ số cuối Mã Serial)
+                 </h3>
+-                {DEFAULT_WIRES_RULES_VI.map((grp) => (
++                {wiresGroupsToRender.map((grp) => (
+                   <div key={grp.groupVi} className="mc-rule-group">
+                     <strong style={{ color: "#FACC15", fontSize: "0.86rem" }}>
+                       {grp.groupVi}
+@@ -1864,7 +2274,7 @@ export const MuteCockpit: React.FC<MuteCockpitProps> = ({
+                 </h3>
+                 <div className="mc-rule-group">
+                   <ul className="mc-rule-list">
+-                    {DEFAULT_BUTTON_RULES_VI.map((line, i) => (
++                    {buttonManualToRender.rulesVi.map((line, i) => (
+                       <li key={i}>{line}</li>
+                     ))}
+                   </ul>
+@@ -1881,7 +2291,7 @@ export const MuteCockpit: React.FC<MuteCockpitProps> = ({
+                     Bảng đối chiếu màu Dải đèn LED khi nhấn giữ nút:
+                   </strong>
+                   <div className="mc-strip-grid">
+-                    {DEFAULT_LED_STRIP_VI.map((item) => (
++                    {buttonManualToRender.stripVi.map((item) => (
+                       <div key={item.colorVi} className="mc-strip-item">
+                         <span
+                           className="mc-color-dot"
+@@ -1906,19 +2316,29 @@ export const MuteCockpit: React.FC<MuteCockpitProps> = ({
+             {activeTab === "keypad" && (
+               <>
+                 <h3 className="mc-section-heading">
+-                  Chương 3: Module Bàn Phím Ký Hiệu Rừng Rậm
++                  Chương 3: Module Bàn Phím Ký Hiệu Rừng Rậm &amp; Chấm Nổi Braille
+                 </h3>
+                 <p style={{ margin: 0, fontSize: "0.84rem", color: "#CBD5E1" }}>
+-                  Tìm cột duy nhất chứa đủ 4 ký hiệu xuất hiện trên quả bom, sau đó chỉ đạo bấm lần lượt theo thứ tự từ trên xuống dưới:
++                  Tìm cột duy nhất chứa đủ 4 ký hiệu (đối chiếu hình ảnh của Khỉ Điếc hoặc chấm nổi Braille của Khỉ Mù), rồi chỉ đạo bấm từ trên xuống dưới:
+                 </p>
+                 <div className="mc-keypad-cols">
+                   {keypadColumnsToRender.map((col, cIdx) => (
+                     <div key={`col-${cIdx}`} className="mc-keypad-col">
+                       <div className="mc-keypad-col-title">Cột {cIdx + 1}</div>
+-                      {col.map((sym, sIdx) => (
+-                        <div key={`${cIdx}-${sIdx}-${sym}`} className="mc-keypad-cell">
+-                          <SafeJungleSymbol symbolId={sym} size={20} />
+-                          <span>{getSymbolLabelVi(sym)}</span>
++                      {col.map((cell, sIdx) => (
++                        <div
++                          key={`${cIdx}-${sIdx}-${cell.symbolId}`}
++                          className="mc-keypad-cell"
++                        >
++                          <span className="mc-keypad-cell-main">
++                            <SafeJungleSymbol symbolId={cell.symbolId} size={20} />
++                            <span>{cell.labelVi}</span>
++                          </span>
++                          <BrailleTactilePad
++                            dots={cell.brailleDots}
++                            labelVi={cell.labelVi}
++                            size={16}
++                          />
+                         </div>
+                       ))}
+                     </div>
+@@ -1933,34 +2353,48 @@ export const MuteCockpit: React.FC<MuteCockpitProps> = ({
+                   Chương 4: Module Đèn Simon — Bảng Ánh Xạ Theo Số Lỗi (Strike)
+                 </h3>
+                 <p style={{ margin: 0, fontSize: "0.84rem", color: "#CBD5E1" }}>
+-                  Đối chiếu màu đèn nháy với số lỗi (Strike) hiện tại của đội rồi ra hiệu thứ tự nút 1–4 tương ứng:
++                  Đối chiếu màu Đèn nháy với số lỗi (Strike) hiện tại của đội rồi ra hiệu thứ tự nút 1–4 tương ứng:
+                 </p>
+                 <div className="mc-simon-table-wrap">
+                   <table
+                     className="mc-simon-table"
+-                    aria-label="Bảng ánh xạ màu đèn Simon theo số lỗi Strike"
++                    aria-label="Bảng ánh xạ màu Đèn nháy Simon theo số lỗi Strike"
+                   >
+                     <thead>
+                       <tr>
+                         <th scope="col">Số lỗi hiện tại</th>
+-                        <th scope="col">Đèn Đỏ</th>
+-                        <th scope="col">Đèn Xanh dương</th>
+-                        <th scope="col">Đèn Xanh lá</th>
+-                        <th scope="col">Đèn Vàng</th>
++                        <th scope="col">Đèn nháy Đỏ</th>
++                        <th scope="col">Đèn nháy Xanh dương</th>
++                        <th scope="col">Đèn nháy Xanh lá</th>
++                        <th scope="col">Đèn nháy Vàng</th>
+                       </tr>
+                     </thead>
+                     <tbody>
+-                      {simonRowsToRender.map((row) => (
+-                        <tr key={row.strikesVi}>
+-                          <td>
+-                            <strong>{row.strikesVi}</strong>
+-                          </td>
+-                          <td>{row.redVi}</td>
+-                          <td>{row.blueVi}</td>
+-                          <td>{row.greenVi}</td>
+-                          <td>{row.yellowVi}</td>
+-                        </tr>
+-                      ))}
++                      {simonRowsToRender.map((row) => {
++                        const isActiveStrikeRow =
++                          row.bucketIndex === currentStrikeBucket;
++                        return (
++                          <tr
++                            key={row.strikesVi}
++                            className={
++                              isActiveStrikeRow ? "mc-simon-row--active" : ""
++                            }
++                          >
++                            <td>
++                              <strong>{row.strikesVi}</strong>
++                              {isActiveStrikeRow && (
++                                <span className="mc-active-strike-badge">
++                                  ĐANG ÁP DỤNG
++                                </span>
++                              )}
++                            </td>
++                            <td>{row.redVi}</td>
++                            <td>{row.blueVi}</td>
++                            <td>{row.greenVi}</td>
++                            <td>{row.yellowVi}</td>
++                          </tr>
++                        );
++                      })}
+                     </tbody>
+                   </table>
+                 </div>
+@@ -1977,7 +2411,7 @@ export const MuteCockpit: React.FC<MuteCockpitProps> = ({
+                 }}
+               >
+                 {manualNotesVi.map((note, idx) => (
+-                  <div key={idx}>• {note}</div>
++                  <div key={idx}>- {note}</div>
+                 ))}
+               </div>
+             )}
+@@ -2006,7 +2440,7 @@ export const MuteCockpit: React.FC<MuteCockpitProps> = ({
+             <div className="mc-wheel-group">
+               <span className="mc-wheel-label">1. Màu sắc mục tiêu</span>
+               <div className="mc-gesture-row" role="group" aria-label="Cử chỉ màu sắc">
+-                {GESTURE_COLOR_OPTIONS.map((opt) => {
++                {MUTE_GESTURE_COLORS.map((opt) => {
+                   const active = lastGestureKey === `${opt.category}:${opt.value}`;
+                   return (
+                     <button
+@@ -2034,7 +2468,7 @@ export const MuteCockpit: React.FC<MuteCockpitProps> = ({
+             <div className="mc-wheel-group">
+               <span className="mc-wheel-label">2. Số ngón tay (1–5 vị trí / thứ tự)</span>
+               <div className="mc-gesture-row" role="group" aria-label="Cử chỉ số ngón tay">
+-                {GESTURE_FINGER_OPTIONS.map((opt) => {
++                {MUTE_GESTURE_FINGERS.map((opt) => {
+                   const active = lastGestureKey === `${opt.category}:${opt.value}`;
+                   return (
+                     <button
+@@ -2058,7 +2492,7 @@ export const MuteCockpit: React.FC<MuteCockpitProps> = ({
+             <div className="mc-wheel-group">
+               <span className="mc-wheel-label">3. Lệnh thao tác (Cắt / Bấm / Giữ / Thả / Chờ)</span>
+               <div className="mc-gesture-row" role="group" aria-label="Cử chỉ hành động">
+-                {GESTURE_ACTION_OPTIONS.map((opt) => {
++                {MUTE_GESTURE_ACTIONS.map((opt) => {
+                   const active = lastGestureKey === `${opt.category}:${opt.value}`;
+                   return (
+                     <button
+@@ -2105,7 +2539,7 @@ export const MuteCockpit: React.FC<MuteCockpitProps> = ({
+             <header className="mc-card-header">
+               <h2 className="mc-card-title">
+                 <PenDrawSvg size={18} />
+-                <span>Bảng Vẽ Tay SVG (Khỉ Điếc Quan Sát)</span>
++                <span>BẢNG VẼ TAY SVG (KHỈ ĐIẾC QUAN SÁT)</span>
+               </h2>
+               <span style={{ fontSize: "0.75rem", color: "#94A3B8" }}>
+                 {displayedStrokes.length} nét vẽ
+@@ -2114,7 +2548,7 @@ export const MuteCockpit: React.FC<MuteCockpitProps> = ({
+ 
+             <div className="mc-draw-toolbar">
+               <div className="mc-swatches" role="group" aria-label="Chọn màu nét vẽ SVG">
+-                {DRAWING_SWATCHES.map((sw) => {
++                {DRAWING_PAD_COLORS.map((sw) => {
+                   const selected = strokeColor === sw.hex;
+                   return (
+                     <button
+@@ -2156,17 +2590,17 @@ export const MuteCockpit: React.FC<MuteCockpitProps> = ({
+               role="img"
+               aria-label="Khung vẽ tay SVG tự do gửi ký hiệu cho Khỉ Điếc"
+               data-testid="mute-svg-canvas"
+-              onPointerDown={handleSvgPointerDown}
+-              onPointerMove={handleSvgPointerMove}
+-              onPointerUp={finishSvgDrawing}
+-              onPointerCancel={finishSvgDrawing}
++              onPointerDown={handleCanvasPointerDown}
++              onPointerMove={handleCanvasPointerMove}
++              onPointerUp={finalizeStroke}
++              onPointerCancel={finalizeStroke}
+             >
+               {displayedStrokes.map((stroke, idx) => (
+                 <polyline
+                   key={stroke.stroke_id ?? `stroke-${idx}`}
+                   fill="none"
+                   stroke={stroke.color}
+-                  strokeWidth="2.2"
++                  strokeWidth="3.5"
+                   strokeLinecap="round"
+                   strokeLinejoin="round"
+                   points={stroke.points.map((p) => `${p[0]},${p[1]}`).join(" ")}
+@@ -2176,7 +2610,7 @@ export const MuteCockpit: React.FC<MuteCockpitProps> = ({
+                 <polyline
+                   fill="none"
+                   stroke={strokeColor}
+-                  strokeWidth="2.4"
++                  strokeWidth="3.8"
+                   strokeLinecap="round"
+                   strokeLinejoin="round"
+                   points={draftPoints.map((p) => `${p[0]},${p[1]}`).join(" ")}
+@@ -2202,7 +2636,7 @@ export const MuteCockpit: React.FC<MuteCockpitProps> = ({
+               <span>
+                 {isSlapping
+                   ? "ĐANG TÁT CẢNH BÁO..."
+-                  : "TÁT ĐỒNG ĐỘI (BỐP! RUNG MÀN HÌNH)"}
++                  : "TÁT ĐỒNG ĐỘI (BỐP!)"}
+               </span>
+             </button>
+             <div

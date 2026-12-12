@@ -1,0 +1,29 @@
+{
+  "kind": "review_report",
+  "task_id": "T-8165bf332507a5d4f6223e32d19e85ed",
+  "commit": "eff86422b16c629b16d1c00946e5820068d7ec5d",
+  "dev_commit": "5ed74ba1460e448a7f00e80672edc909f5c72796",
+  "suite_id": "development",
+  "runner_output": {
+    "run_id": "49649fd6c84e470ba47c90aa07f4dcb7",
+    "artifact_id": "6c4314afe40449bcb6d7bc6da83b93d0",
+    "version": 34,
+    "sha256": "35186b17bcb68967e5b34e17db4bee358096ac82bb4027bfc683c896f4af5385"
+  },
+  "requirement_ids": [
+    "FR-01",
+    "FR-02",
+    "FR-03",
+    "FR-04",
+    "FR-05",
+    "FR-06",
+    "FR-07",
+    "FR-08",
+    "FR-09",
+    "FR-10"
+  ],
+  "verdict": "pass",
+  "severity": null,
+  "summary": "Đã kiểm duyệt các thay đổi của T11 (app/frontend/src/components/Modals.tsx, app/frontend/src/App.tsx, app/frontend/src/main.tsx và việc dọn dẹp App.jsx/main.jsx cũ) đối chiếu với FR-01..FR-10, NFR-01..NFR-04, kiến trúc và tiêu chí hoàn thành. Bổ sung bộ kiểm thử tích hợp tests_dev/test_t11_modals_app_integration.py kiểm chứng biên dịch TypeScript (tsc --noEmit), build production Vite (npm run build -> app/frontend/dist), phục vụ SPA & tài nguyên tĩnh trên 1 cổng duy nhất qua FastAPI TestClient với SQLite cô lập, vòng đời tích hợp Host/Demo/Heartbeat/RBAC/Achievements và các ràng buộc kiến trúc/an toàn mã nguồn của Modals.tsx, App.tsx, main.tsx.",
+  "findings": []
+}

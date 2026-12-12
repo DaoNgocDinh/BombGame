@@ -1,0 +1,677 @@
+/* ==========================================================================
+   BOMBANANA! — 3-Layer Jungle Arcade High-Contrast Dark Theme Design Tokens
+   Zero external assets / zero external CDNs (NFR-01, NFR-03, ADR-05)
+   ========================================================================== */
+
+:root {
+  /* ------------------------------------------------------------------------
+     Layer 1: Primitive Palette & Scales
+     ------------------------------------------------------------------------ */
+  --primitive-jungle-950: #111613;
+  --primitive-jungle-900: #1B231E;
+  --primitive-jungle-850: #222D26;
+  --primitive-jungle-800: #2A382F;
+  --primitive-jungle-700: #394B3F;
+  --primitive-jungle-600: #4D6455;
+
+  --primitive-banana-300: #FDE047;
+  --primitive-banana-400: #FACC15;
+  --primitive-banana-500: #EAB308;
+  --primitive-banana-600: #CA8A04;
+
+  --primitive-lime-300: #86EFAC;
+  --primitive-lime-400: #4ADE80;
+  --primitive-lime-500: #22C55E;
+  --primitive-emerald-600: #059669;
+
+  --primitive-amber-400: #FB923C;
+  --primitive-amber-500: #F97316;
+  --primitive-amber-600: #EA580C;
+
+  --primitive-crimson-400: #F87171;
+  --primitive-crimson-500: #EF4444;
+  --primitive-crimson-600: #DC2626;
+  --primitive-crimson-900: #450A0A;
+
+  --primitive-bone-50: #F8FAFC;
+  --primitive-bone-100: #F1F5F9;
+  --primitive-bone-200: #E2E8F0;
+  --primitive-bone-300: #CBD5E1;
+  --primitive-bone-400: #94A3B8;
+  --primitive-bone-500: #64748B;
+
+  --primitive-steel-900: #181B20;
+  --primitive-steel-800: #23272F;
+  --primitive-steel-700: #333944;
+  --primitive-steel-600: #475060;
+  --primitive-steel-300: #D1D5DB;
+
+  /* Typography Stack (Crisp Vietnamese diacritics, zero external font CDN) */
+  --font-heading: "Rubik", "Segoe UI", system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-body: "Nunito Sans", "Segoe UI", system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-mono: "JetBrains Mono", "Cascadia Mono", "Consolas", ui-monospace, SFMono-Regular, monospace;
+
+  /* Spacing Scale */
+  --space-1: 0.25rem;   /* 4px */
+  --space-2: 0.5rem;    /* 8px */
+  --space-3: 0.75rem;   /* 12px */
+  --space-4: 1rem;      /* 16px */
+  --space-5: 1.25rem;   /* 20px */
+  --space-6: 1.5rem;    /* 24px */
+  --space-8: 2rem;      /* 32px */
+  --space-10: 2.5rem;   /* 40px */
+  --space-12: 3rem;     /* 48px */
+
+  /* Border Radii (Block-based geometric arcade style) */
+  --radius-xs: 6px;
+  --radius-sm: 10px;
+  --radius-md: 14px;
+  --radius-lg: 18px;
+  --radius-xl: 24px;
+  --radius-pill: 9999px;
+
+  /* Motion & Transitions */
+  --duration-fast: 150ms;
+  --duration-normal: 220ms;
+  --duration-slow: 320ms;
+  --ease-arcade: cubic-bezier(0.22, 1, 0.36, 1);
+
+  /* Z-Index Layers */
+  --z-base: 1;
+  --z-sticky: 20;
+  --z-chaos-overlay: 35;
+  --z-dock: 40;
+  --z-modal: 60;
+  --z-toast: 80;
+
+  /* ------------------------------------------------------------------------
+     Layer 2: Semantic Tokens
+     ------------------------------------------------------------------------ */
+  --bg-canvas: var(--primitive-jungle-950);
+  --bg-surface: var(--primitive-jungle-900);
+  --bg-surface-elevated: var(--primitive-jungle-850);
+  --bg-surface-interactive: var(--primitive-jungle-800);
+  --bg-surface-inset: #0C100E;
+
+  --brand-primary: var(--primitive-banana-400);
+  --brand-primary-hover: var(--primitive-banana-300);
+  --brand-primary-active: var(--primitive-banana-500);
+  --on-brand-primary: #111613;
+
+  --brand-accent: var(--primitive-lime-400);
+  --brand-accent-hover: var(--primitive-lime-300);
+  --on-brand-accent: #09140D;
+
+  --text-primary: var(--primitive-bone-50);
+  --text-secondary: var(--primitive-bone-200);
+  --text-muted: var(--primitive-bone-400);
+  --text-inverse: #111613;
+
+  --border-subtle: var(--primitive-jungle-700);
+  --border-strong: var(--primitive-jungle-600);
+  --border-highlight: rgba(250, 204, 21, 0.45);
+
+  --status-success: var(--primitive-lime-400);
+  --status-success-bg: rgba(74, 222, 128, 0.14);
+  --status-warning: var(--primitive-amber-500);
+  --status-warning-bg: rgba(249, 115, 22, 0.16);
+  --status-danger: var(--primitive-crimson-500);
+  --status-danger-bg: rgba(239, 68, 68, 0.18);
+
+  --focus-ring: 0 0 0 3px rgba(250, 204, 21, 0.45);
+
+  /* Compatibility Semantic Aliases */
+  --primary: var(--brand-primary);
+  --on-primary: var(--on-brand-primary);
+  --secondary: var(--brand-accent);
+  --accent: var(--status-warning);
+  --bg: var(--bg-canvas);
+  --surface: var(--bg-surface);
+  --text: var(--text-primary);
+  --muted: var(--text-muted);
+  --border: var(--border-subtle);
+  --danger: var(--status-danger);
+
+  /* ------------------------------------------------------------------------
+     Layer 3: Component & Gameplay Tokens
+     ------------------------------------------------------------------------ */
+  /* 7-Segment SVG LED Timer */
+  --led-panel-bg: #070B09;
+  --led-panel-border: #2B3930;
+  --led-digit-on: var(--primitive-banana-400);
+  --led-digit-warning: var(--primitive-amber-500);
+  --led-digit-danger: var(--primitive-crimson-500);
+  --led-digit-off: rgba(250, 204, 21, 0.1);
+  --led-digit-glow: 0 0 10px rgba(250, 204, 21, 0.65), 0 0 22px rgba(250, 204, 21, 0.28);
+  --led-digit-danger-glow: 0 0 12px rgba(239, 68, 68, 0.8), 0 0 26px rgba(239, 68, 68, 0.4);
+
+  /* Blind Monkey Neutral Tactile Cockpit (Color-stripped high-contrast controls) */
+  --blind-neutral-surface: var(--primitive-steel-800);
+  --blind-neutral-surface-raised: var(--primitive-steel-700);
+  --blind-neutral-border: var(--primitive-steel-600);
+  --blind-neutral-text: var(--primitive-bone-50);
+  --blind-braille-dot: var(--primitive-bone-100);
+  --blind-braille-shadow: 0 2px 0 rgba(0, 0, 0, 0.65);
+
+  /* Chaos Hazards: Blackout & Overheat */
+  --blackout-mask: radial-gradient(
+    circle at 50% 45%,
+    rgba(7, 10, 8, 0.88) 0%,
+    rgba(5, 7, 6, 0.97) 65%,
+    rgba(2, 3, 3, 0.99) 100%
+  );
+  --overheat-pulse: rgba(249, 115, 22, 0.42);
+  --overheat-border: var(--primitive-amber-500);
+
+  /* Tactile Block Shadows */
+  --arcade-block-shadow: 0 4px 0 #0A0E0C, 0 10px 24px rgba(0, 0, 0, 0.42);
+  --arcade-btn-shadow: 0 4px 0 rgba(0, 0, 0, 0.55);
+  --arcade-btn-shadow-active: 0 1px 0 rgba(0, 0, 0, 0.6);
+
+  /* Layout Dimensions */
+  --container-max-width: 1360px;
+  --header-height: 72px;
+  --comms-dock-height: 84px;
+}
+
+/* ==========================================================================
+   Base Reset & Accessible Defaults
+   ========================================================================== */
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  font-size: 16px;
+  background-color: var(--bg-canvas);
+  color: var(--text-primary);
+  color-scheme: dark;
+  -webkit-text-size-adjust: 100%;
+}
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  font-family: var(--font-body);
+  font-size: 1rem;
+  line-height: 1.5;
+  background-color: var(--bg-canvas);
+  background-image:
+    radial-gradient(circle at 12% 10%, rgba(74, 222, 128, 0.06), transparent 36%),
+    radial-gradient(circle at 88% 12%, rgba(250, 204, 21, 0.06), transparent 34%);
+  color: var(--text-primary);
+  overflow-x: hidden;
+}
+
+h1,
+h2,
+h3,
+h4,
+h5,
+h6 {
+  margin: 0;
+  font-family: var(--font-heading);
+  font-weight: 700;
+  line-height: 1.2;
+  letter-spacing: -0.01em;
+  color: var(--text-primary);
+}
+
+p {
+  margin: 0;
+}
+
+button,
+input,
+select,
+textarea {
+  font-family: inherit;
+  font-size: inherit;
+  color: inherit;
+}
+
+button,
+[role="button"],
+summary {
+  cursor: pointer;
+}
+
+button:disabled,
+[aria-disabled="true"] {
+  cursor: not-allowed;
+  opacity: 0.58;
+}
+
+:focus-visible {
+  outline: 2px solid var(--brand-primary);
+  outline-offset: 2px;
+  box-shadow: var(--focus-ring);
+}
+
+/* ==========================================================================
+   Arcade Primitives (Cards, Buttons, Badges, Inputs)
+   ========================================================================== */
+.arcade-card {
+  background: var(--bg-surface);
+  border: 2px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--arcade-block-shadow);
+  padding: var(--space-5);
+  transition:
+    border-color var(--duration-normal) var(--ease-arcade),
+    transform var(--duration-fast) var(--ease-arcade);
+}
+
+.arcade-card--elevated {
+  background: var(--bg-surface-elevated);
+  border-color: var(--border-strong);
+}
+
+.arcade-card--blind {
+  background: var(--blind-neutral-surface);
+  border-color: var(--blind-neutral-border);
+  color: var(--blind-neutral-text);
+}
+
+.arcade-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  min-height: 44px;
+  padding: 0.625rem 1.125rem;
+  border-radius: var(--radius-md);
+  border: 2px solid var(--border-strong);
+  background: var(--bg-surface-interactive);
+  color: var(--text-primary);
+  font-family: var(--font-heading);
+  font-weight: 600;
+  text-decoration: none;
+  user-select: none;
+  box-shadow: var(--arcade-btn-shadow);
+  transition:
+    background-color var(--duration-fast) var(--ease-arcade),
+    border-color var(--duration-fast) var(--ease-arcade),
+    color var(--duration-fast) var(--ease-arcade),
+    transform var(--duration-fast) var(--ease-arcade),
+    box-shadow var(--duration-fast) var(--ease-arcade);
+}
+
+.arcade-btn:hover:not(:disabled) {
+  background: var(--primitive-jungle-700);
+  border-color: var(--brand-primary);
+  transform: translateY(-1px);
+}
+
+.arcade-btn:active:not(:disabled) {
+  transform: translateY(2px);
+  box-shadow: var(--arcade-btn-shadow-active);
+}
+
+.arcade-btn--primary {
+  background: var(--brand-primary);
+  border-color: var(--primitive-banana-300);
+  color: var(--on-brand-primary);
+}
+
+.arcade-btn--primary:hover:not(:disabled) {
+  background: var(--brand-primary-hover);
+  border-color: #FEF08A;
+}
+
+.arcade-btn--accent {
+  background: var(--brand-accent);
+  border-color: var(--primitive-lime-300);
+  color: var(--on-brand-accent);
+}
+
+.arcade-btn--accent:hover:not(:disabled) {
+  background: var(--brand-accent-hover);
+}
+
+.arcade-btn--warning {
+  background: var(--status-warning);
+  border-color: var(--primitive-amber-400);
+  color: #111613;
+}
+
+.arcade-btn--danger {
+  background: var(--status-danger);
+  border-color: var(--primitive-crimson-400);
+  color: #FFFFFF;
+}
+
+.arcade-btn--danger:hover:not(:disabled) {
+  background: var(--primitive-crimson-600);
+}
+
+.arcade-input {
+  width: 100%;
+  min-height: 44px;
+  padding: 0.625rem 0.875rem;
+  border-radius: var(--radius-sm);
+  border: 2px solid var(--border-strong);
+  background: var(--bg-surface-inset);
+  color: var(--text-primary);
+  transition: border-color var(--duration-fast) var(--ease-arcade);
+}
+
+.arcade-input::placeholder {
+  color: var(--text-muted);
+}
+
+.arcade-input:focus {
+  border-color: var(--brand-primary);
+}
+
+.arcade-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: 0.3rem 0.75rem;
+  border-radius: var(--radius-pill);
+  border: 1.5px solid var(--border-subtle);
+  background: var(--bg-surface-elevated);
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+/* ==========================================================================
+   7-Segment LED Glow, Blackout Mask, Overheat Pulse & Slap-Shake Animations
+   ========================================================================== */
+.led-timer-frame {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  padding: 0.375rem 0.875rem;
+  background: var(--led-panel-bg);
+  border: 2px solid var(--led-panel-border);
+  border-radius: var(--radius-sm);
+  box-shadow: inset 0 2px 8px rgba(0, 0, 0, 0.85);
+}
+
+.led-digit-glow {
+  color: var(--led-digit-on);
+  filter: drop-shadow(0 0 6px rgba(250, 204, 21, 0.62));
+  text-shadow: var(--led-digit-glow);
+}
+
+.led-digit-glow--warning {
+  color: var(--led-digit-warning);
+  filter: drop-shadow(0 0 7px rgba(249, 115, 22, 0.72));
+}
+
+.led-digit-glow--danger {
+  color: var(--led-digit-danger);
+  filter: drop-shadow(0 0 8px rgba(239, 68, 68, 0.85));
+  text-shadow: var(--led-digit-danger-glow);
+  animation: led-critical-blink 0.85s steps(2, start) infinite;
+}
+
+@keyframes led-critical-blink {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.58;
+  }
+}
+
+/* Blackout Mask Overlay (Deaf flips 3 circuit breakers to clear) */
+.blackout-mask {
+  position: relative;
+}
+
+.blackout-mask__overlay {
+  position: absolute;
+  inset: 0;
+  z-index: var(--z-chaos-overlay);
+  background: var(--blackout-mask);
+  border: 2px solid var(--primitive-amber-500);
+  border-radius: inherit;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-4);
+  padding: var(--space-6);
+  text-align: center;
+  animation: blackout-flicker 2.4s ease-in-out infinite;
+}
+
+@keyframes blackout-flicker {
+  0%,
+  100% {
+    opacity: 0.97;
+  }
+  48% {
+    opacity: 0.95;
+  }
+  50% {
+    opacity: 0.86;
+  }
+  52% {
+    opacity: 0.98;
+  }
+}
+
+/* Overheat Hazard Pulse (Blind must press Vent before deadline) */
+.overheat-pulse {
+  border-color: var(--overheat-border) !important;
+  animation: overheat-pulse-glow 1.05s ease-in-out infinite;
+}
+
+@keyframes overheat-pulse-glow {
+  0%,
+  100% {
+    box-shadow:
+      0 0 0 0 rgba(249, 115, 22, 0.08),
+      inset 0 0 18px rgba(239, 68, 68, 0.16);
+  }
+  50% {
+    box-shadow:
+      0 0 0 8px var(--overheat-pulse),
+      0 0 28px rgba(239, 68, 68, 0.5),
+      inset 0 0 28px rgba(249, 115, 22, 0.34);
+  }
+}
+
+/* Mute Slap Teammate Screen Shake */
+.slap-shake {
+  animation: slap-shake 480ms cubic-bezier(0.36, 0.07, 0.19, 0.97) both;
+}
+
+@keyframes slap-shake {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0) rotate(0deg);
+  }
+  12% {
+    transform: translate3d(-9px, 3px, 0) rotate(-1.1deg);
+  }
+  25% {
+    transform: translate3d(9px, -4px, 0) rotate(1.1deg);
+  }
+  38% {
+    transform: translate3d(-7px, -2px, 0) rotate(-0.8deg);
+  }
+  52% {
+    transform: translate3d(7px, 3px, 0) rotate(0.8deg);
+  }
+  68% {
+    transform: translate3d(-4px, 1px, 0) rotate(-0.4deg);
+  }
+  84% {
+    transform: translate3d(4px, -1px, 0) rotate(0.4deg);
+  }
+}
+
+/* Loading Skeleton Shimmer */
+.skeleton-block {
+  background: linear-gradient(
+    90deg,
+    var(--primitive-jungle-900) 20%,
+    var(--primitive-jungle-800) 50%,
+    var(--primitive-jungle-900) 80%
+  );
+  background-size: 200% 100%;
+  border-radius: var(--radius-md);
+  animation: skeleton-shimmer 1.4s ease-in-out infinite;
+}
+
+@keyframes skeleton-shimmer {
+  0% {
+    background-position: 200% 0;
+  }
+  100% {
+    background-position: -200% 0;
+  }
+}
+
+/* ==========================================================================
+   Responsive Shell & Breakpoints
+   - Desktop (>=1024px): 2-column split cockpit
+   - Tablet (768px - 1023px): stacked / 2-up adaptive grid
+   - Mobile (<768px): compact sticky LED header + thumb-friendly bottom dock
+   ========================================================================== */
+.bombanana-shell {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  background-color: var(--bg-canvas);
+  color: var(--text-primary);
+}
+
+.bombanana-container {
+  width: 100%;
+  max-width: var(--container-max-width);
+  margin: 0 auto;
+  padding: 0 var(--space-4);
+}
+
+.bombanana-header {
+  position: sticky;
+  top: 0;
+  z-index: var(--z-sticky);
+  background: rgba(17, 22, 19, 0.95);
+  backdrop-filter: blur(8px);
+  border-bottom: 2px solid var(--border-subtle);
+}
+
+.bombanana-main {
+  flex: 1;
+  width: 100%;
+  max-width: var(--container-max-width);
+  margin: 0 auto;
+  padding: var(--space-5) var(--space-4) calc(var(--comms-dock-height) + var(--space-8));
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+}
+
+.cockpit-split-grid {
+  display: grid;
+  gap: var(--space-5);
+  grid-template-columns: minmax(0, 1.35fr) minmax(0, 0.95fr);
+  align-items: start;
+}
+
+.module-cards-grid {
+  display: grid;
+  gap: var(--space-4);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.seats-grid {
+  display: grid;
+  gap: var(--space-4);
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.comms-dock {
+  position: sticky;
+  bottom: 0;
+  z-index: var(--z-dock);
+  background: rgba(27, 35, 30, 0.97);
+  backdrop-filter: blur(8px);
+  border-top: 2px solid var(--border-strong);
+  padding: var(--space-3) var(--space-4);
+}
+
+/* Desktop (>= 1024px) */
+@media (min-width: 1024px) {
+  .bombanana-container,
+  .bombanana-main {
+    padding-left: var(--space-6);
+    padding-right: var(--space-6);
+  }
+
+  .cockpit-split-grid {
+    grid-template-columns: minmax(0, 1.4fr) minmax(320px, 0.9fr);
+    gap: var(--space-6);
+  }
+}
+
+/* Tablet (768px - 1023px) */
+@media (min-width: 768px) and (max-width: 1023px) {
+  .cockpit-split-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-5);
+  }
+
+  .module-cards-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .seats-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+/* Mobile (< 768px) */
+@media (max-width: 767px) {
+  :root {
+    --header-height: 60px;
+    --comms-dock-height: 96px;
+  }
+
+  .bombanana-main {
+    padding: var(--space-3) var(--space-3) calc(var(--comms-dock-height) + var(--space-6));
+    gap: var(--space-4);
+  }
+
+  .cockpit-split-grid,
+  .module-cards-grid,
+  .seats-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-3);
+  }
+
+  .arcade-card {
+    padding: var(--space-4);
+    border-radius: var(--radius-md);
+  }
+
+  .comms-dock {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    padding: var(--space-2) var(--space-3) calc(var(--space-2) + env(safe-area-inset-bottom, 0px));
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

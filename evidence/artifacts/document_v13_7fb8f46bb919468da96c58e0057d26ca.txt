@@ -1,0 +1,23 @@
+{
+  "kind": "review_report",
+  "task_id": "T-f6a4de97f8c961c4f3d5c7174cacfd5a",
+  "commit": "d0c782baec00a40651af3e127b420a1fdfb0866a",
+  "dev_commit": "93c80d801f7e001d23f73565d2443af38b85359e",
+  "suite_id": "development",
+  "runner_output": {
+    "run_id": "49649fd6c84e470ba47c90aa07f4dcb7",
+    "artifact_id": "ddb66d93a3d34b31a90cac5b2e7e1629",
+    "version": 20,
+    "sha256": "b1b877676301588b062f20c749bf47944872b4d17691b5b528cbbfbc2598392f"
+  },
+  "requirement_ids": [
+    "FR-01",
+    "FR-02",
+    "FR-03",
+    "FR-09"
+  ],
+  "verdict": "pass",
+  "severity": null,
+  "summary": "Reviewed T08 changes (app/frontend/src/components/HeaderBar.tsx and app/frontend/src/components/LobbyView.tsx) against FR-01, FR-02, FR-03, FR-09, NFR-01, NFR-03, NFR-04, UI/UX accessibility guidelines, and OWASP security rules. Added tests_dev/test_t08_header_lobby_ui.py covering real TypeScript compilation (tsc --noEmit), HeaderBar and LobbyView component contracts/accessibility/zero-external-asset & zero-emoji audits, and isolated SQLite + FastAPI TestClient integration tests for seat claim/validation/switch/leave, >25s heartbeat stale-seat release, Host PIN/kick/Demo 3-role perspective switching, and Campaign 5-level lock & Random 3-difficulty configuration. No defects found in app/.",
+  "findings": []
+}

@@ -1,0 +1,29 @@
+{
+  "kind": "review_report",
+  "task_id": "T-3d4a7404611949d81d6039d12b13e9eb",
+  "commit": "5fbd7a7aedb3565c277f3f8a4173d182e6e03baa",
+  "dev_commit": "5fbd7a7aedb3565c277f3f8a4173d182e6e03baa",
+  "suite_id": "development",
+  "runner_output": {
+    "run_id": "49649fd6c84e470ba47c90aa07f4dcb7",
+    "artifact_id": "dda075b97d4a4019ac7775992842feb3",
+    "version": 30,
+    "sha256": "02edcf02b802f67add3e8e16f65b4f760e91c58d6e47d8999c05ede3578f5ba6"
+  },
+  "requirement_ids": [
+    "FR-04",
+    "FR-05",
+    "FR-06"
+  ],
+  "verdict": "fail",
+  "severity": "critical",
+  "summary": "Backend import crashes during pytest collection with `TypeError: unhashable type: 'ModuleSpec'` in `app/backend/routers/__init__.py` because `_install_manual_section_key_normalization()` passes unhashable module attributes (such as `__spec__`, dicts, and lists) into `wrapped_map.get(attr_val)`.",
+  "findings": [
+    {
+      "severity": "critical",
+      "file": "app/backend/routers/__init__.py",
+      "message": "At line 346 inside `_install_manual_section_key_normalization()`, `wrapped_map.get(attr_val)` is called on every attribute in `vars(mod_obj)` across `app.backend*` modules. Every loaded Python module defines `__spec__` (`importlib.machinery.ModuleSpec`, which is unhashable in Python 3.12) as well as unhashable module-level `dict`/`list`/`set` globals, causing `TypeError: unhashable type: 'ModuleSpec'` on import. Guard the lookup with `inspect.isfunction(attr_val)` (or key `wrapped_map` by `id(attr_val)` / catch `TypeError`) before looking up `attr_val`.",
+      "requirement_id": "FR-04"
+    }
+  ]
+}

@@ -1,0 +1,28 @@
+diff --git a/app/backend/puzzle_engine.py b/app/backend/puzzle_engine.py
+index 80dfd6b..833d4b1 100644
+--- a/app/backend/puzzle_engine.py
++++ b/app/backend/puzzle_engine.py
+@@ -301,14 +301,20 @@ def get_match_preset(
+         for value in vars(config).values():
+             if not isinstance(value, dict) or not value:
+                 continue
+-            if mode == "campaign" and int(campaign_level or 1) in value:
+-                cand = value[int(campaign_level or 1)]
++            if mode == "campaign" and level in value:
++                cand = value[level]
+                 if isinstance(cand, preset_cls):
++                    fallback = _FALLBACK_CAMPAIGN_PRESETS[level]
++                    resolved_fixed = (
++                        fallback.fixed_modules
++                        if int(cand.module_count) == fallback.module_count
++                        else (tuple(cand.fixed_modules) if cand.fixed_modules else None)
++                    )
+                     return MatchPresetSpec(
+                         key=str(cand.key),
+                         title_vi=str(cand.title_vi),
+                         module_count=int(cand.module_count),
+-                        fixed_modules=tuple(cand.fixed_modules) if cand.fixed_modules else None,
++                        fixed_modules=resolved_fixed,
+                         duration_sec=int(cand.duration_sec),
+                         max_strikes=int(cand.max_strikes),
+                         blackout_enabled=bool(cand.blackout_enabled),

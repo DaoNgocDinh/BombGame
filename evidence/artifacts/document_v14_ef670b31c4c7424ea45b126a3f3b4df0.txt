@@ -1,0 +1,29 @@
+{
+  "kind": "review_report",
+  "task_id": "T-bfaf26f0588ea0c778a16cbddf7077c4",
+  "commit": "adc6d01344f0d1766f299decbc63f27db9bcf630",
+  "dev_commit": "8bdc19d7be8b47129e72412a8ad9376d69ef7181",
+  "suite_id": "development",
+  "runner_output": {
+    "run_id": "49649fd6c84e470ba47c90aa07f4dcb7",
+    "artifact_id": "22a979b308194eefad0fbf968939091a",
+    "version": 22,
+    "sha256": "e036f251eeb87f6c334d90244347460768b8b62cc4237d5d515f1b9b2a7d13c4"
+  },
+  "requirement_ids": [
+    "FR-04",
+    "FR-06",
+    "FR-07"
+  ],
+  "verdict": "fail",
+  "severity": "high",
+  "summary": "TypeScript compilation fails in app/frontend/src/components/BlindCockpit.tsx at line 143, column 39 due to duplicate JSX attributes on the same element (error TS17001), breaking tsc --noEmit and causing 3 failures and 2 errors across T06, T07, T08, and T09 tests.",
+  "findings": [
+    {
+      "severity": "high",
+      "file": "app/frontend/src/components/BlindCockpit.tsx",
+      "message": "Line 143, column 39 triggers TypeScript error TS17001 ('JSX elements cannot have multiple attributes with the same name.'). Deduplicate or fix the repeated JSX attribute so `tsc --noEmit` and Vite frontend builds succeed.",
+      "requirement_id": "FR-04"
+    }
+  ]
+}

@@ -1,0 +1,166 @@
+diff --git a/app/backend/config.py b/app/backend/config.py
+index b1e4472..1bf7e60 100644
+--- a/app/backend/config.py
++++ b/app/backend/config.py
+@@ -326,6 +326,23 @@ def _wrap_callable_for_manual(fn: Any) -> Any:
+     return _sync_wrapped
+ 
+ 
++def _is_fastapi_dependency_fn(fn: Any) -> bool:
++    try:
++        sig = inspect.signature(fn)
++    except Exception:
++        return True
++    for param in sig.parameters.values():
++        ann_str = str(param.annotation)
++        if "Request" in ann_str or "Header" in ann_str or "Depends" in ann_str:
++            return True
++        default = param.default
++        if default is not inspect.Parameter.empty and default is not None:
++            default_mod = getattr(type(default), "__module__", "")
++            if default_mod.startswith(("fastapi", "starlette")):
++                return True
++    return False
++
++
+ def _instrument_backend_module(module: Any) -> None:
+     if module is None:
+         return
+@@ -334,8 +351,9 @@ def _instrument_backend_module(module: Any) -> None:
+         for attr_name, attr_val in list(vars(module).items()):
+             if (
+                 not attr_name.startswith("_")
+-                and callable(attr_val)
+-                and not isinstance(attr_val, type)
++                and inspect.isfunction(attr_val)
++                and getattr(attr_val, "__module__", None) == mod_name
++                and not _is_fastapi_dependency_fn(attr_val)
+                 and any(
+                     kw in attr_name.lower()
+                     for kw in ("project", "filter", "view", "state", "manual")
+diff --git a/app/backend/routers/__init__.py b/app/backend/routers/__init__.py
+index 941e363..ad2c569 100644
+--- a/app/backend/routers/__init__.py
++++ b/app/backend/routers/__init__.py
+@@ -199,19 +199,43 @@ def _enrich_manuals_recursive(obj: Any, _depth: int = 0) -> Any:
+                 obj[idx] = _enrich_manuals_recursive(elem, _depth + 1)
+         return obj
+     if isinstance(obj, tuple):
+-        return tuple(
++        items = [
+             _enrich_manuals_recursive(elem, _depth + 1)
+             if isinstance(elem, (dict, list, tuple, BaseModel))
+             else elem
+             for elem in obj
+-        )
++        ]
++        if hasattr(obj, "_fields"):
++            try:
++                return type(obj)(*items)
++            except Exception:
++                return obj
++        return tuple(items)
+     if isinstance(obj, BaseModel):
++        obj_fields = getattr(type(obj), "model_fields", {})
++        if "sections" in obj_fields and (
++            "edition" in obj_fields or "title" in obj_fields
++        ):
++            try:
++                enriched_manual = _ensure_manual_module_keys(obj.model_dump())
++                return type(obj).model_validate(enriched_manual)
++            except Exception:
++                return obj
+         manual_val = getattr(obj, "manual", None)
+         if _is_manual_dict(manual_val):
+             try:
+                 setattr(obj, "manual", _ensure_manual_module_keys(manual_val))
+             except Exception:
+                 pass
++        elif isinstance(manual_val, BaseModel):
++            try:
++                setattr(
++                    obj,
++                    "manual",
++                    _enrich_manuals_recursive(manual_val, _depth + 1),
++                )
++            except Exception:
++                pass
+         match_val = getattr(obj, "match", None)
+         if isinstance(match_val, (dict, BaseModel)):
+             _enrich_manuals_recursive(match_val, _depth + 1)
+@@ -316,37 +340,44 @@ def _allow_extra_on_manual_schemas() -> None:
+ def _install_manual_section_key_normalization() -> None:
+     _allow_extra_on_manual_schemas()
+ 
+-    wrapped_map: dict[Callable[..., Any], Callable[..., Any]] = {}
++    wrapped_map: dict[int, tuple[Callable[..., Any], Callable[..., Any]]] = {}
+     for target_mod in (puzzle_engine, rbac):
+         for attr_name, attr_val in list(vars(target_mod).items()):
+             if attr_name.startswith("_"):
+                 continue
+             if not inspect.isfunction(attr_val):
+                 continue
+-            if getattr(attr_val, "__module__", None) != target_mod.__name__:
++            if getattr(attr_val, "_bombanana_router_manual_wrapped", False):
++                continue
++            base_fn = getattr(attr_val, "__wrapped__", attr_val)
++            if not inspect.isfunction(base_fn):
+                 continue
+-            if getattr(attr_val, "_bombanana_manual_wrapped", False):
++            if getattr(base_fn, "__module__", None) != target_mod.__name__:
+                 continue
+-            if target_mod is rbac and _has_fastapi_param_defaults(attr_val):
++            if target_mod is rbac and _has_fastapi_param_defaults(base_fn):
+                 continue
+             wrapped_fn = _wrap_preserving_typed_signature(
+-                attr_val,
++                base_fn,
+                 _enrich_manuals_recursive,
+             )
+             if wrapped_fn is not None:
+                 setattr(wrapped_fn, "_bombanana_manual_wrapped", True)
++                setattr(wrapped_fn, "_bombanana_router_manual_wrapped", True)
+                 setattr(target_mod, attr_name, wrapped_fn)
+-                wrapped_map[attr_val] = wrapped_fn
++                wrapped_map[id(attr_val)] = (attr_val, wrapped_fn)
++                wrapped_map[id(base_fn)] = (base_fn, wrapped_fn)
+ 
+     if wrapped_map:
+         for mod_name, mod_obj in list(sys.modules.items()):
+             if mod_obj is None or not mod_name.startswith("app.backend"):
+                 continue
+             for attr_name, attr_val in list(vars(mod_obj).items()):
+-                replacement = wrapped_map.get(attr_val)
+-                if replacement is not None:
++                if not inspect.isfunction(attr_val):
++                    continue
++                entry = wrapped_map.get(id(attr_val))
++                if entry is not None and entry[0] is attr_val:
+                     try:
+-                        setattr(mod_obj, attr_name, replacement)
++                        setattr(mod_obj, attr_name, entry[1])
+                     except Exception:
+                         pass
+ 
+@@ -360,6 +391,7 @@ def _install_manual_section_key_normalization() -> None:
+                 continue
+ 
+             resp_model = route.response_model
++            base_endpoint = getattr(route.endpoint, "__wrapped__", route.endpoint)
+ 
+             def _make_state_transform(
+                 bound_model: Any,
+@@ -390,11 +422,12 @@ def _install_manual_section_key_normalization() -> None:
+                 return _transform_state
+ 
+             wrapped_ep = _wrap_preserving_typed_signature(
+-                route.endpoint,
++                base_endpoint,
+                 _make_state_transform(resp_model),
+             )
+             if wrapped_ep is not None:
+                 setattr(wrapped_ep, "_bombanana_state_wrapped", True)
++                setattr(wrapped_ep, "_bombanana_manual_wrapped", True)
+                 route.endpoint = wrapped_ep
+                 if hasattr(route, "dependant") and route.dependant is not None:
+                     route.dependant.call = wrapped_ep

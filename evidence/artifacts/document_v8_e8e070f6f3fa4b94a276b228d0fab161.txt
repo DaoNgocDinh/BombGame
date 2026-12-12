@@ -1,0 +1,27 @@
+{
+  "kind": "review_report",
+  "task_id": "T-9ecae12cab35050dd9505fafdde9f4b7",
+  "commit": "4d68c8846f364791070e0c5075f3e6c971da915d",
+  "dev_commit": "de0f05f52c046426e10a3515dd2b2dae471af648",
+  "suite_id": "development",
+  "runner_output": {
+    "run_id": "49649fd6c84e470ba47c90aa07f4dcb7",
+    "artifact_id": "49152d7a930e429c9e0029ebfad56990",
+    "version": 11,
+    "sha256": "ff51f3f53328f20bbe60aa8faf47cbecc25810c7f746a17e5ea6795f4ff287fe"
+  },
+  "requirement_ids": [
+    "FR-01",
+    "FR-02",
+    "FR-03",
+    "FR-04",
+    "FR-06",
+    "FR-07",
+    "FR-08",
+    "FR-09"
+  ],
+  "verdict": "pass",
+  "severity": null,
+  "summary": "Reviewed T04 changes across app/backend/routers/__init__.py, app/backend/routers/lobby.py, and app/backend/routers/game.py against FR-01..FR-04, FR-06..FR-09, ADR-01..ADR-04, and OWASP/SQLite security hygiene rules (parameterized ? queries, strict server-side RBAC, input bounds, and atomic persistence). Added tests_dev/test_t04_lobby_game_routers.py using FastAPI TestClient and isolated temporary SQLite databases to verify lobby seat claim/trim/conflict/switch/leave, heartbeat and 25s stale-seat auto-release, HOST_PIN unlock and host RBAC/config/start/reset/kick, asymmetric blind/deaf/mute state filtering and demo perspective switching, module defusal win/loss lifecycle with Campaign k+1 unlock, blackout/overheat chaos actions and overdue strike, and persistent achievements/leaderboard/history.",
+  "findings": []
+}

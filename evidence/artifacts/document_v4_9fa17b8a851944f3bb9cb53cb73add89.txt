@@ -1,0 +1,36 @@
+{
+  "kind": "review_report",
+  "task_id": "T-25e2ed88c4b4d29a53782278d1b616af",
+  "commit": "113876bac5c6983bac81b6d0727ea9c6ebf20bb7",
+  "dev_commit": "93e3589a57f5b3609a5fbad2e7551d616621b258",
+  "suite_id": "development",
+  "runner_output": {
+    "run_id": "49649fd6c84e470ba47c90aa07f4dcb7",
+    "artifact_id": "ec74a01386f24b3cb4e82fd9dd724ecf",
+    "version": 4,
+    "sha256": "c4410bdb2f6213a16573015811e38165e01ec0fc7da140993e2f2e9f9ab8a3d6"
+  },
+  "requirement_ids": [
+    "FR-06",
+    "FR-07",
+    "FR-08",
+    "FR-09"
+  ],
+  "verdict": "fail",
+  "severity": "high",
+  "summary": "puzzle_engine.generate_match_payload(mode='campaign', campaign_level=3, ...) omits the required 'simon' module from match['state']['modules'], causing StopIteration in test_keypad_braille_and_simon_strike_tier_reset.",
+  "findings": [
+    {
+      "severity": "high",
+      "file": "app/backend/puzzle_engine.py",
+      "message": "`generate_match_payload(mode='campaign', campaign_level=3, ...)` does not produce the expected `'simon'` module alongside `'wires'` and `'keypad'`. Ensure campaign and random module composition in `puzzle_engine.py` matches the canonical `LevelPreset` definitions in `app/backend/config.py` (where Campaign Level 3 specifies `wires`, `keypad`, and `simon`).",
+      "requirement_id": "FR-07"
+    },
+    {
+      "severity": "high",
+      "file": "app/backend/puzzle_engine.py",
+      "message": "Because Campaign Level 3 payload generation omits the `'simon'` module, Simon strike-tier color remapping and sequence progress reset on wrong input cannot execute in `test_keypad_braille_and_simon_strike_tier_reset`.",
+      "requirement_id": "FR-06"
+    }
+  ]
+}

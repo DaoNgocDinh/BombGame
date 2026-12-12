@@ -1,0 +1,35 @@
+{
+  "kind": "review_report",
+  "task_id": "T-3d4a7404611949d81d6039d12b13e9eb",
+  "commit": "312026cd0317edcb04929f050233c93cb7959891",
+  "dev_commit": "312026cd0317edcb04929f050233c93cb7959891",
+  "suite_id": "development",
+  "runner_output": {
+    "run_id": "49649fd6c84e470ba47c90aa07f4dcb7",
+    "artifact_id": "982cd561c85049e7b58e99e2f63f6e77",
+    "version": 28,
+    "sha256": "de512a3c95529e82edf59fd1516293b09e86f1020c3b151eec30963615b3399a"
+  },
+  "requirement_ids": [
+    "FR-04",
+    "FR-05",
+    "FR-06"
+  ],
+  "verdict": "fail",
+  "severity": "high",
+  "summary": "Development test suite failed with 2 assertion errors in tests_dev/test_t10_mute_cockpit_comms_dock.py on commit 312026cd0317edcb04929f050233c93cb7959891: (1) app/frontend/src/components/MuteCockpit.tsx is missing required exported gesture and drawing constants (starting with 'export const MUTE_GESTURE_COLORS'), and (2) GET /api/state for the mute role returns a manual payload with only ['edition', 'title', 'sections', 'notes'] and lacks top-level 'wires', 'button', 'keypad', and 'simon' section keys despite the sys.meta_path monkey-patch added to app/backend/config.py.",
+  "findings": [
+    {
+      "severity": "high",
+      "file": "app/frontend/src/components/MuteCockpit.tsx",
+      "message": "Rewriting MuteCockpit.tsx removed/omitted required exported constants asserted by test_t10_mute_cockpit_structure_vi_a11y_and_security: 'export const MUTE_GESTURE_COLORS', 'export const MUTE_GESTURE_FINGERS', 'export const MUTE_GESTURE_ACTIONS', 'export const DRAWING_PAD_COLORS', 'export const DRAWING_VIEWBOX_WIDTH = 320', and 'export const DRAWING_VIEWBOX_HEIGHT = 200'.",
+      "requirement_id": "FR-05"
+    },
+    {
+      "severity": "high",
+      "file": "app/backend/config.py",
+      "message": "The sys.meta_path post-import hook added to app/backend/config.py fails to populate 'wires', 'button', 'keypad', and 'simon' keys on the mute role's manual dictionary returned by GET /api/state (which still serializes only ['edition', 'title', 'sections', 'notes']), causing test_t10_mute_manual_gestures_drawing_and_slap_api_flow to fail and introducing brittle import-hook logic into config.py instead of properly exposing the keys in the backend manual/RBAC state projection.",
+      "requirement_id": "FR-04"
+    }
+  ]
+}

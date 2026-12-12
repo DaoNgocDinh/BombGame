@@ -1,0 +1,47 @@
+{
+  "kind": "review_report",
+  "task_id": "T-3d4a7404611949d81d6039d12b13e9eb",
+  "commit": "08eaf4a0b7758091d5586adc2ef5ababab7bec10",
+  "dev_commit": "6821911289f21288800e9f3e7a3d9e6092e054bf",
+  "suite_id": "development",
+  "runner_output": {
+    "run_id": "49649fd6c84e470ba47c90aa07f4dcb7",
+    "artifact_id": "e4a050639f2f479eb067985d29948bba",
+    "version": 26,
+    "sha256": "5cfe86a321c538472780e60b2827a5d9a407ff4d8a0b4049fa064f02f604c063"
+  },
+  "requirement_ids": [
+    "FR-04",
+    "FR-05",
+    "FR-06"
+  ],
+  "verdict": "fail",
+  "severity": "critical",
+  "summary": "Bản cài đặt T10 (MuteCockpit.tsx và CommsDock.tsx) làm gãy biên dịch TypeScript (`npx tsc --noEmit`) và bản build Vite của frontend (gây lỗi hồi quy cho T06, T07, T08, T09 và T10), thiếu style hỗ trợ bàn phím `focus-visible` trong `MuteCockpit.tsx`, đồng thời phát hiện thêm một bất cập kiểm tra cấu trúc `manual` trong `tests_dev/test_t10_mute_cockpit_comms_dock.py`.",
+  "findings": [
+    {
+      "severity": "critical",
+      "file": "app/frontend/src/components/CommsDock.tsx",
+      "message": "Mã TypeScript mới thêm trong T10 (`CommsDock.tsx` / `MuteCockpit.tsx`) làm `npx tsc --noEmit` và build Vite thất bại, kéo theo 4 test FAILED (`test_t07`, `test_t08`, `test_t09`, `test_t10_typescript_typecheck`) và 2 fixture ERROR trong `test_t06_frontend_foundation.py`.",
+      "requirement_id": "FR-05"
+    },
+    {
+      "severity": "critical",
+      "file": "app/frontend/src/components/MuteCockpit.tsx",
+      "message": "Cần rà soát và sửa toàn bộ lỗi kiểu dữ liệu TypeScript (`npx tsc --noEmit`) trong `MuteCockpit.tsx` để đảm bảo tương thích chặt chẽ với `types/game.ts`, `api/client.ts`, `audio/sfxEngine.ts` và `SvgPrimitives.tsx`.",
+      "requirement_id": "FR-04"
+    },
+    {
+      "severity": "medium",
+      "file": "app/frontend/src/components/MuteCockpit.tsx",
+      "message": "Thiếu lớp/thuộc tính hiển thị tiêu điểm bàn phím `focus-visible` trên các nút tương tác (gây lỗi `AssertionError: assert 'focus-visible' in src` ở `test_t10_mute_cockpit_structure_vi_a11y_and_security` dòng 148).",
+      "requirement_id": "FR-06"
+    },
+    {
+      "severity": "low",
+      "file": "tests_dev/test_t10_mute_cockpit_comms_dock.py",
+      "message": "Tại dòng 222, bài test kiểm tra trực tiếp `mod_key in manual` trên payload backend trả về `{'edition', 'title', 'sections', 'notes'}` thay vì duyệt qua `manual['sections']`; Tester cần đồng bộ lại assertion trong `tests_dev/` theo đúng schema API `GET /api/state` sau khi Dev sửa xong lỗi biên dịch và a11y trong `app/`.",
+      "requirement_id": "FR-04"
+    }
+  ]
+}

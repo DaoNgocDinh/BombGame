@@ -1,0 +1,988 @@
+# Thiết kế ứng dụng
+
+## ADR
+
+- ADR-01 (Fixed Stack & Single-Port Serving): Build strictly on FastAPI + Pydantic v2 + Uvicorn + SQLite (PRAGMA foreign_keys = ON) for backend and React + TypeScript + Vite for frontend inside app/. FastAPI serves /api/* and mounts the Vite production bundle app/frontend/dist at / with SPA fallback on a single PORT (default 8000), configured via PORT, BOMBANANA_DB_PATH, and HOST_PIN env vars and packaged via a multi-stage app/Dockerfile.
+- ADR-02 (REST Polling 350ms & Ephemeral Binary Walkie-Talkie): Use stateless REST + 350ms polling (GET /api/state) instead of WebSockets so 3-player state, chaos timers, gestures, SVG strokes, and voice notifications stay resilient and 100% testable with pytest TestClient. Accept Walkie-Talkie audio/webm clips as raw binary request bodies (Content-Type: audio/webm, X-Duration-Ms header) via Request.body() so FastAPI requires zero python-multipart or audio dependencies, enforcing <=512 KB, 0.3-10s duration, max 20 clips, and 60s TTL in an in-memory ring store.
+- ADR-03 (Server-Enforced Asymmetric RBAC & Demo Perspective): Authenticate every tab via a sessionStorage-backed X-Session-Token header validated against SQLite player_sessions (auto-releasing seats after >25s without heartbeat). Enforce all role guards (blind/deaf/mute) and Host privileges on the backend, projecting GET /api/state into strict role-specific schemas so blind never receives colors/symbols/manual, deaf never receives the manual or audio clips, and mute cannot defuse/chat/speak. In demo_mode=true, only the Host may pass X-Demo-Role to act and view as the selected seat while preserving identical backend filtering.
+- ADR-04 (Deterministic Solvable Puzzle & Time-Driven Chaos Engine): Generate bomb serials, dynamic rule manuals, and 4 module payloads (wires, button, keypad, simon) inside a pure-Python solver-verified generator that asserts a valid winning action path matches the generated manual before persisting to SQLite. Evaluate countdown expiration and non-overlapping Chaos events (blackout, overheat every 35-55s; overheat 12-15s vent window) deterministically from server wall-clock timestamps on every state poll or action call.
+- ADR-05 (Zero-External-Asset Frontend): Render all jungle-arcade visuals, 7-segment LED countdown, Braille tactile pads, jungle symbols, and freehand mute canvas with pure inline SVG/CSS/Canvas and synthesize all 8 SFX via Web Audio API (hard-muted for deaf), guaranteeing zero external images, MP3s, fonts, or CDNs.
+
+## Thành phần
+
+- **lobby_session_service** — FastAPI router + Pydantic v2 schemas managing single-room seat claims/switches/releases (blind, deaf, mute), trimmed display_name validation (1-24 chars), 25s stale-seat expiration via heartbeat, HOST_PIN authentication, host match configuration, start/reset, seat kick, and demo_mode toggling.
+- **rbac_view_filter** — FastAPI dependency and payload-projection layer enforcing X-Session-Token authentication, Host-only guards (403), asymmetric role action guards (403), Host X-Demo-Role switching when demo_mode=true, and strict role-filtered JSON serialization for blind, deaf, and mute.
+- **puzzle_engine** — Pure Python game-logic engine generating 100%-solvable bomb configurations and dynamic Vietnamese manuals for wires, button, keypad, and simon across 5 Campaign levels and 3 Random difficulties, validating blind defusal actions, tracking countdown/strikes, and finalizing win/loss transitions.
+- **chaos_engine** — Pure Python time-driven chaos coordinator for Campaign Levels 3-5 and Random chaos difficulty, scheduling non-overlapping Blackout (deaf 3-flip breaker) and Overheat (blind pressure gauge + 12-15s vent window or auto-strike) events with strict role checks.
+- **comms_relay_service** — FastAPI router + bounded in-memory ring store managing directed Walkie-Talkie audio/webm clips (raw binary <=512 KB, 0.3-10s, max 20 clips, 60s TTL, deaf->blind and blind->mute), deaf->blind quick fallback text chat, and mute gestures, SVG strokes, and Slap events.
+- **sqlite_repository** — Python stdlib sqlite3 data-access layer enforcing PRAGMA foreign_keys = ON, parameterized ? queries, atomic transactions with rollback, and auto-schema initialization at BOMBANANA_DB_PATH for room_state, player_sessions, matches, campaign_progress, and match_history.
+- **static_packaging_host** — FastAPI + Uvicorn single-port application entrypoint mounting /api/* routers alongside static React build app/frontend/dist at / (with SPA fallback), reading PORT, BOMBANANA_DB_PATH, and HOST_PIN env vars, packaged with a multi-stage Node/Vite + Python/Uvicorn app/Dockerfile.
+- **react_arcade_ui** — React + TypeScript + Vite responsive SPA (100% Vietnamese, Jungle Arcade design tokens, zero external assets/CDNs) providing sessionStorage per-tab identity, 350ms REST polling, single-room Lobby & Host Controls, Demo perspective switcher, asymmetric role cockpits (SVG bomb/Braille/manual/freehand drawing), and Achievements/Leaderboard views.
+- **web_audio_media_engine** — Browser Web Audio API procedural sound synthesizer (accelerating countdown tick, wire snip, button click, slap BOP, blackout, overheat siren, BOOM, victory fanfare; permanently muted for deaf, toggleable for blind/mute) plus MediaRecorder (audio/webm) push-to-talk (button/Space) with graceful no-mic/HTTP fallback to quick text chat.
+
+## Dữ liệu và quan hệ
+
+- **room_state** — SQLite singleton table (id INTEGER PRIMARY KEY CHECK (id = 1)): mode TEXT NOT NULL CHECK (mode IN ('campaign','random')), campaign_level INTEGER NOT NULL DEFAULT 1 CHECK (campaign_level BETWEEN 1 AND 5), random_difficulty TEXT NOT NULL DEFAULT 'easy' CHECK (random_difficulty IN ('easy','medium','chaos')), demo_mode INTEGER NOT NULL DEFAULT 0 CHECK (demo_mode IN (0,1)), status TEXT NOT NULL DEFAULT 'lobby' CHECK (status IN ('lobby','playing','won','lost')), active_match_id TEXT NULL REFERENCES matches(match_id) ON DELETE SET NULL, updated_at REAL NOT NULL.
+- **player_sessions** — SQLite table (session_token TEXT PRIMARY KEY): display_name TEXT NOT NULL CHECK (length(trim(display_name)) BETWEEN 1 AND 24), seat TEXT NULL UNIQUE CHECK (seat IS NULL OR seat IN ('blind','deaf','mute')), is_host INTEGER NOT NULL DEFAULT 0 CHECK (is_host IN (0,1)), last_seen_at REAL NOT NULL, created_at REAL NOT NULL. UNIQUE(seat) prevents double occupancy; rows inactive >25s are auto-released transactionally.
+- **matches** — SQLite table (match_id TEXT PRIMARY KEY): mode TEXT NOT NULL CHECK (mode IN ('campaign','random')), campaign_level INTEGER NULL CHECK (campaign_level IS NULL OR campaign_level BETWEEN 1 AND 5), random_difficulty TEXT NULL CHECK (random_difficulty IS NULL OR random_difficulty IN ('easy','medium','chaos')), demo_mode INTEGER NOT NULL DEFAULT 0 CHECK (demo_mode IN (0,1)), status TEXT NOT NULL CHECK (status IN ('playing','won','lost')), serial_code TEXT NOT NULL, duration_sec INTEGER NOT NULL CHECK (duration_sec > 0), max_strikes INTEGER NOT NULL CHECK (max_strikes IN (2,3)), strikes INTEGER NOT NULL DEFAULT 0 CHECK (strikes >= 0), started_at REAL NOT NULL, ended_at REAL NULL, elapsed_sec REAL NULL, players_json TEXT NOT NULL, state_json TEXT NOT NULL (authoritative modules, solutions, dynamic manual, button hold state, and chaos schedule).
+- **campaign_progress** — SQLite table (level INTEGER PRIMARY KEY CHECK (level BETWEEN 1 AND 5)): unlocked INTEGER NOT NULL CHECK (unlocked IN (0,1)) [seeded level 1=1, levels 2..5=0], best_time_sec REAL NULL CHECK (best_time_sec IS NULL OR best_time_sec >= 0), best_team_json TEXT NULL, wins_count INTEGER NOT NULL DEFAULT 0 CHECK (wins_count >= 0), updated_at REAL NOT NULL.
+- **match_history** — SQLite table (id INTEGER PRIMARY KEY AUTOINCREMENT): match_id TEXT NOT NULL UNIQUE REFERENCES matches(match_id) ON DELETE CASCADE, mode TEXT NOT NULL CHECK (mode IN ('campaign','random')), level_or_difficulty TEXT NOT NULL, outcome TEXT NOT NULL CHECK (outcome IN ('won','lost')), elapsed_sec REAL NOT NULL CHECK (elapsed_sec >= 0), remaining_sec REAL NOT NULL CHECK (remaining_sec >= 0), strikes INTEGER NOT NULL CHECK (strikes >= 0), max_strikes INTEGER NOT NULL CHECK (max_strikes IN (2,3)), demo_mode INTEGER NOT NULL CHECK (demo_mode IN (0,1)), players_json TEXT NOT NULL, finished_at REAL NOT NULL.
+- **comms_ephemeral** — In-memory bounded store cleared on match start/reset (not persisted across restarts): voice_clips (max 20, TTL 60s; clip_id, sender_role in deaf|blind, target_role in blind|mute, sender_name, mime_type='audio/webm', size_bytes<=524288, duration_ms in 300..10000, created_at, audio_bytes), quick_chats (max 30; msg_id, sender_role='deaf', sender_name, text 1..160 chars, created_at), mute_gestures (max 20; gesture_id, category in color|fingers|action, value, created_at), svg_strokes (max 40; stroke_id, color, points [[x,y]], created_at), slap_events (max 10; slap_id, sender_name, created_at).
+
+## Truy vết FR đến thành phần
+
+```mermaid
+flowchart LR
+  C0["lobby_session_service"]
+  C1["rbac_view_filter"]
+  C2["puzzle_engine"]
+  C3["chaos_engine"]
+  C4["comms_relay_service"]
+  C5["sqlite_repository"]
+  C6["static_packaging_host"]
+  C7["react_arcade_ui"]
+  C8["web_audio_media_engine"]
+  F0["FR-01"]
+  F0 --> C0
+  F0 --> C5
+  F0 --> C7
+  F1["FR-02"]
+  F1 --> C0
+  F1 --> C5
+  F1 --> C7
+  F2["FR-03"]
+  F2 --> C0
+  F2 --> C1
+  F2 --> C5
+  F2 --> C7
+  F3["FR-04"]
+  F3 --> C1
+  F3 --> C2
+  F3 --> C4
+  F3 --> C7
+  F4["FR-05"]
+  F4 --> C4
+  F4 --> C1
+  F4 --> C7
+  F4 --> C8
+  F5["FR-06"]
+  F5 --> C2
+  F5 --> C1
+  F5 --> C5
+  F5 --> C7
+  F6["FR-07"]
+  F6 --> C3
+  F6 --> C1
+  F6 --> C7
+  F6 --> C8
+  F7["FR-08"]
+  F7 --> C2
+  F7 --> C5
+  F7 --> C7
+  F7 --> C8
+  F8["FR-09"]
+  F8 --> C2
+  F8 --> C5
+  F8 --> C0
+  F8 --> C7
+  F9["FR-10"]
+  F9 --> C6
+  F9 --> C5
+  F9 --> C7
+```
+
+## OpenAPI
+
+```json
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Ứng dụng CRUD",
+    "version": "1.0.0"
+  },
+  "paths": {
+    "/api/health": {
+      "get": {
+        "summary": "Health and SQLite readiness check",
+        "responses": {
+          "200": {
+            "description": "Service healthy with SQLite foreign_keys enabled"
+          }
+        }
+      }
+    },
+    "/api/state": {
+      "get": {
+        "summary": "Poll full room, comms metadata, and role-filtered match state (350ms)",
+        "parameters": [
+          {
+            "name": "X-Session-Token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Demo-Role",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "blind",
+                "deaf",
+                "mute"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Current room seats, config, role-filtered match payload, chaos state, and comms feed"
+          }
+        }
+      }
+    },
+    "/api/lobby/seat": {
+      "post": {
+        "summary": "Claim an empty seat or switch seats with validated display_name",
+        "parameters": [
+          {
+            "name": "X-Session-Token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "display_name",
+                  "seat"
+                ],
+                "properties": {
+                  "display_name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 24
+                  },
+                  "seat": {
+                    "type": "string",
+                    "enum": [
+                      "blind",
+                      "deaf",
+                      "mute"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Seat assigned and session_token returned"
+          },
+          "400": {
+            "description": "Invalid display_name or seat"
+          },
+          "409": {
+            "description": "Seat already occupied"
+          },
+          "422": {
+            "description": "Schema validation failed"
+          }
+        }
+      },
+      "delete": {
+        "summary": "Leave current seat and immediately free it",
+        "parameters": [
+          {
+            "name": "X-Session-Token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Seat released"
+          },
+          "401": {
+            "description": "Missing or invalid session token"
+          }
+        }
+      }
+    },
+    "/api/lobby/heartbeat": {
+      "post": {
+        "summary": "Refresh session last_seen_at to prevent 25s stale release",
+        "parameters": [
+          {
+            "name": "X-Session-Token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Heartbeat recorded"
+          },
+          "401": {
+            "description": "Unknown or expired session token"
+          },
+          "404": {
+            "description": "Session not found"
+          }
+        }
+      }
+    },
+    "/api/host/unlock": {
+      "post": {
+        "summary": "Unlock Host privileges using HOST_PIN",
+        "parameters": [
+          {
+            "name": "X-Session-Token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "pin"
+                ],
+                "properties": {
+                  "pin": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Host privilege granted to session"
+          },
+          "403": {
+            "description": "Incorrect HOST_PIN"
+          }
+        }
+      }
+    },
+    "/api/host/config": {
+      "put": {
+        "summary": "Host-only update of mode, campaign_level, random_difficulty, or demo_mode",
+        "parameters": [
+          {
+            "name": "X-Session-Token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "mode": {
+                    "type": "string",
+                    "enum": [
+                      "campaign",
+                      "random"
+                    ]
+                  },
+                  "campaign_level": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 5
+                  },
+                  "random_difficulty": {
+                    "type": "string",
+                    "enum": [
+                      "easy",
+                      "medium",
+                      "chaos"
+                    ]
+                  },
+                  "demo_mode": {
+                    "type": "boolean"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Room configuration updated"
+          },
+          "400": {
+            "description": "Invalid config or locked campaign level"
+          },
+          "403": {
+            "description": "Host privilege required or level locked"
+          }
+        }
+      }
+    },
+    "/api/host/start": {
+      "post": {
+        "summary": "Host-only start new match and generate solvable bomb + manual",
+        "parameters": [
+          {
+            "name": "X-Session-Token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Match started and persisted"
+          },
+          "400": {
+            "description": "Requires 3 seated players unless demo_mode is enabled, or level locked"
+          },
+          "403": {
+            "description": "Host privilege required"
+          }
+        }
+      }
+    },
+    "/api/host/reset": {
+      "post": {
+        "summary": "Host-only reset room back to lobby and clear ephemeral comms",
+        "parameters": [
+          {
+            "name": "X-Session-Token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Room reset to lobby"
+          },
+          "403": {
+            "description": "Host privilege required"
+          }
+        }
+      }
+    },
+    "/api/host/kick": {
+      "post": {
+        "summary": "Host-only kick occupant from a seat and terminate their session",
+        "parameters": [
+          {
+            "name": "X-Session-Token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "seat"
+                ],
+                "properties": {
+                  "seat": {
+                    "type": "string",
+                    "enum": [
+                      "blind",
+                      "deaf",
+                      "mute"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Seat cleared and kicked session terminated"
+          },
+          "403": {
+            "description": "Host privilege required"
+          },
+          "404": {
+            "description": "Seat is already empty"
+          }
+        }
+      }
+    },
+    "/api/game/modules/{module_id}/action": {
+      "post": {
+        "summary": "Execute a bomb defusal action on wires, button, keypad, or simon (blind only)",
+        "parameters": [
+          {
+            "name": "module_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Session-Token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Demo-Role",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "blind",
+                "deaf",
+                "mute"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "action_type"
+                ],
+                "properties": {
+                  "action_type": {
+                    "type": "string",
+                    "enum": [
+                      "cut_wire",
+                      "button_tap",
+                      "button_hold",
+                      "button_release",
+                      "press_keypad",
+                      "press_simon"
+                    ]
+                  },
+                  "wire_index": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 6
+                  },
+                  "key_index": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 3
+                  },
+                  "simon_index": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 4
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Action evaluated with solved/strike/match_status result"
+          },
+          "400": {
+            "description": "Invalid action or match not playing"
+          },
+          "403": {
+            "description": "Forbidden for non-blind role"
+          },
+          "404": {
+            "description": "Module not found"
+          }
+        }
+      }
+    },
+    "/api/game/chaos/blackout/breaker": {
+      "post": {
+        "summary": "Flip blackout circuit breaker (deaf only; 3 flips restore lights)",
+        "parameters": [
+          {
+            "name": "X-Session-Token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Demo-Role",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "blind",
+                "deaf",
+                "mute"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Breaker flip counted or blackout cleared"
+          },
+          "400": {
+            "description": "Blackout not active"
+          },
+          "403": {
+            "description": "Forbidden for non-deaf role"
+          }
+        }
+      }
+    },
+    "/api/game/chaos/overheat/vent": {
+      "post": {
+        "summary": "Press pressure release valve during overheat (blind only)",
+        "parameters": [
+          {
+            "name": "X-Session-Token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Demo-Role",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "blind",
+                "deaf",
+                "mute"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Overheat cleared safely"
+          },
+          "400": {
+            "description": "Overheat not active"
+          },
+          "403": {
+            "description": "Forbidden for non-blind role"
+          }
+        }
+      }
+    },
+    "/api/comms/voice": {
+      "post": {
+        "summary": "Upload raw audio/webm push-to-talk clip (deaf->blind or blind->mute)",
+        "parameters": [
+          {
+            "name": "X-Session-Token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Demo-Role",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "blind",
+                "deaf",
+                "mute"
+              ]
+            }
+          },
+          {
+            "name": "X-Duration-Ms",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 300,
+              "maximum": 10000
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "audio/webm": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Clip stored and old clips pruned (max 20, 60s TTL)"
+          },
+          "400": {
+            "description": "Invalid MIME type or duration outside 300-10000ms"
+          },
+          "403": {
+            "description": "Forbidden for mute role or unseated user"
+          },
+          "413": {
+            "description": "Clip exceeds 512 KB limit"
+          }
+        }
+      }
+    },
+    "/api/comms/voice/{clip_id}": {
+      "get": {
+        "summary": "Fetch audio/webm clip binary for authorized recipient only (deaf always 403)",
+        "parameters": [
+          {
+            "name": "clip_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Session-Token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Demo-Role",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "blind",
+                "deaf",
+                "mute"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Raw audio/webm binary stream"
+          },
+          "403": {
+            "description": "Forbidden for deaf or non-recipient role"
+          },
+          "404": {
+            "description": "Clip not found or expired"
+          }
+        }
+      }
+    },
+    "/api/comms/chat": {
+      "post": {
+        "summary": "Send quick fallback instruction text message (deaf->blind only)",
+        "parameters": [
+          {
+            "name": "X-Session-Token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Demo-Role",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "blind",
+                "deaf",
+                "mute"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "text"
+                ],
+                "properties": {
+                  "text": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 160
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Instruction message queued for blind"
+          },
+          "400": {
+            "description": "Empty or overlong message"
+          },
+          "403": {
+            "description": "Forbidden for non-deaf role"
+          }
+        }
+      }
+    },
+    "/api/comms/gesture": {
+      "post": {
+        "summary": "Send mute gesture/emote (color, 1-5 fingers, or action) visible to deaf",
+        "parameters": [
+          {
+            "name": "X-Session-Token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Demo-Role",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "blind",
+                "deaf",
+                "mute"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "category",
+                  "value"
+                ],
+                "properties": {
+                  "category": {
+                    "type": "string",
+                    "enum": [
+                      "color",
+                      "fingers",
+                      "action"
+                    ]
+                  },
+                  "value": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 32
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Gesture broadcast to deaf"
+          },
+          "400": {
+            "description": "Invalid gesture category or value"
+          },
+          "403": {
+            "description": "Forbidden for non-mute role"
+          }
+        }
+      }
+    },
+    "/api/comms/drawing": {
+      "post": {
+        "summary": "Append or clear freehand SVG drawing strokes (mute->deaf only)",
+        "parameters": [
+          {
+            "name": "X-Session-Token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Demo-Role",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "blind",
+                "deaf",
+                "mute"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "action"
+                ],
+                "properties": {
+                  "action": {
+                    "type": "string",
+                    "enum": [
+                      "add_stroke",
+                      "clear"
+                    ]
+                  },
+                  "color": {
+                    "type": "string"
+                  },
+                  "points": {
+                    "type": "array",
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "type": "number"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "SVG canvas updated"
+          },
+          "400": {
+            "description": "Invalid stroke payload"
+          },
+          "403": {
+            "description": "Forbidden for non-mute role"
+          }
+        }
+      }
+    },
+    "/api/comms/slap": {
+      "post": {
+        "summary": "Trigger Slap teammate alert (mute only; shakes screens + BOP SFX except deaf)",
+        "parameters": [
+          {
+            "name": "X-Session-Token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Demo-Role",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "blind",
+                "deaf",
+                "mute"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Slap event broadcast"
+          },
+          "403": {
+            "description": "Forbidden for non-mute role"
+          }
+        }
+      }
+    },
+    "/api/achievements": {
+      "get": {
+        "summary": "Get Campaign 5-level unlock progress, level records, leaderboard, and match history",
+        "responses": {
+          "200": {
+            "description": "Persisted achievements, leaderboard, and history from SQLite"
+          }
+        }
+      }
+    }
+  }
+}
+```
+
+## Giao diện
+
+Single-page React + TypeScript + Vite application (100% Vietnamese, zero external assets/CDNs) served at / with Vite dev proxy and FastAPI static dist/ mount forwarding /api/* requests. Visual Blueprint & 3-Layer Design Tokens: Jungle Arcade high-contrast dark theme using primitive palette Jungle Charcoal (#111613, #1B231E), Banana Gold Primary (#FACC15), Tropical Lime Accent (#4ADE80), Amber Warning (#F97316), Danger Crimson (#EF4444), Bone Text (#F8FAFC/#94A3B8) mapped to semantic tokens (--bg-canvas, --bg-surface, --brand-primary, --brand-accent, --status-success, --status-warning, --status-danger) and component tokens (--led-digit-glow for 7-segment SVG timer, --blind-neutral-surface for color-stripped blind controls, --blackout-mask, --overheat-pulse). Layout & Primary Flow: (1) Top Header Bar: BOMBANANA emblem, 7-segment LED countdown & strike indicators, current role badge, Web Audio volume toggle (locked muted with icon for deaf), Host PIN modal trigger, Achievements/Leaderboard modal trigger, and Host Demo 3-role quick-switcher bar when demo_mode=true. (2) KPI/Status Strip: active mode/level/difficulty pill, solved-module counter, and live 3-seat presence pills (blind/deaf/mute with occupant names and Host kick buttons). (3) Main Workspace by room status: Lobby view (display_name input 1-24 chars with inline validation, 3 interactive seat cards showing available/occupied/switch/leave actions, Host Control Panel for Campaign 5-level selector with lock icons, Random 3-difficulty selector, Demo toggle, Start/Reset buttons); Playing view renders strictly role-specific cockpit — Blind sees neutral numbered wires, neutral tap/hold button, Braille dot keypad, neutral 1-4 Simon buttons, Overheat pressure gauge + Vent button, and incoming deaf quick-chat feed; Deaf sees full-color SVG bomb with serial code, LED hold strip, jungle symbols, flashing Simon colors, Blackout dark overlay + 3-flip circuit breaker, and live Mute gesture/SVG drawing viewer; Mute sees tabbed Vietnamese Bomb Defusal Manual (wires, button, keypad columns, simon strike table) plus Gesture Wheel (color, 1-5 fingers, actions), SVG Drawing Pad with clear button, and Slap button. (4) Bottom Comms Dock: Push-to-Talk Walkie-Talkie button (hold mouse/touch or Spacebar when not typing, locked for mute) with 'Đang phát tiếng từ...' indicator, graceful HTTP/no-mic banner, and Deaf quick-chat input. (5) Explicit UI States & Breakpoints: loading skeleton, empty seat/history states, inline 400/403/409 error toasts, win/loss summary modal with Play Again/Reset, slap shake animation; Desktop (>=1024px) 2-column split cockpit, Tablet (768-1023px) stacked grid, Mobile (<768px) compact sticky LED header with thumb-friendly bottom PTT/action dock.
+
+## Chiến lược kiểm thử
+
+Pytest automated suite in tests_dev/ using FastAPI TestClient against isolated per-test SQLite databases (BOMBANANA_DB_PATH in tmp_path) plus frontend TypeScript/Vite build check. (1) Smoke suite (tests_dev/test_smoke.py): verify GET /api/health (PRAGMA foreign_keys=ON), static dist/ serving at / when present, seat claim + heartbeat + leave, host unlock (default PIN 1234) + solo demo start + GET /api/state 200, and GET /api/achievements 200. (2) Development suite (tests_dev/test_development.py): Lobby & Heartbeat (trimmed name 1-24 validation 400/422, duplicate seat 409, seat switch, heartbeat 401/404, stale seat >25s auto-release); Host & Demo RBAC (wrong PIN 403, non-host config/start/reset/kick 403, normal start <3 seats 400, demo_mode solo start + X-Demo-Role projection, kick terminates session); Asymmetric View & Action Guards (assert blind payload strips colors/symbols/serial/manual, deaf payload omits manual & returns 403 on defuse/voice GET, mute gets full manual & returns 403 on defuse/chat/voice POST); Puzzle Generator Invariant (generate 100+ matches across all 5 Campaign levels and 3 Random difficulties asserting every module solution strictly satisfies its generated manual rules); Module Mechanics (wires, button tap vs hold+release timer digit, keypad column order + Braille, simon strike-mapped sequence + wrong reset, wrong-move strike increments); Chaos Mechanics (blackout 3 breaker flips deaf-only, overheat vent blind-only + overdue auto-strike, cross-role 403); Walkie-Talkie & Comms (audio/webm 201 upload/200 recipient download, >512 KB 413, bad MIME/duration 400, auto-prune >20 clips and >60s TTL, quick chat, gestures, SVG strokes, slap); Match Lifecycle & SQLite Persistence (win unlocks Campaign level k+1, locked level 400/403, loss on timeout or max strikes, leaderboard/history persisted, foreign-key integrity verified); Dependency & Build Audit (verify allowed Python/npm packages per NFR-01 and clean frontend tsc + vite build).

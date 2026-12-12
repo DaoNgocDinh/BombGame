@@ -1,0 +1,22 @@
+{
+  "kind": "review_report",
+  "task_id": "T-3d4a7404611949d81d6039d12b13e9eb",
+  "commit": "d82efa2df073f75e8a90c4d7436bcd9a904b6c88",
+  "dev_commit": "d82efa2df073f75e8a90c4d7436bcd9a904b6c88",
+  "suite_id": "development",
+  "runner_output": {
+    "run_id": "49649fd6c84e470ba47c90aa07f4dcb7",
+    "artifact_id": "3c50030b2c8e491590c7497efb78c8b7",
+    "version": 32,
+    "sha256": "7213b60bf5f1d3fe4a242b3349051fa4ac34c32c5ca841012fd499ff0630d86b"
+  },
+  "requirement_ids": [
+    "FR-04",
+    "FR-05",
+    "FR-06"
+  ],
+  "verdict": "pass",
+  "severity": null,
+  "summary": "Reviewed T10 MuteCockpit.tsx, CommsDock.tsx, and the backend manual-normalization fix in app/backend/routers/__init__.py and app/backend/config.py (keying wrapped_map by object id() with inspect.isfunction and identity guards to prevent unhashable ModuleSpec errors, preserving NamedTuple/BaseModel manual enrichment, and skipping FastAPI dependency functions). Existing tests_dev/test_t10_mute_cockpit_comms_dock.py and regression tests under tests_dev/ comprehensively cover TypeScript typechecking, Vietnamese manual tabs, gesture wheel, freehand SVG drawing pad, slap alert, push-to-talk walkie-talkie, HTTP/no-mic fallback, deaf quick-chat, and RBAC guards; running full development suite.",
+  "findings": []
+}
