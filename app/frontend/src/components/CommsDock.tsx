@@ -821,6 +821,63 @@ const COMMS_DOCK_STYLES = `
   transition: width 80ms linear;
 }
 
+.cd-vad-row {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.cd-vad-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  width: 100%;
+  padding: 0.45rem 0.75rem;
+  border-radius: var(--radius-sm, 8px);
+  border: 1.5px solid #3D5245;
+  background: rgba(20, 32, 26, 0.85);
+  color: #CBD5E1;
+  font-family: var(--font-heading, "Rubik", system-ui, sans-serif);
+  font-weight: 700;
+  font-size: 0.78rem;
+  cursor: pointer;
+  transition:
+    background-color 160ms ease,
+    border-color 160ms ease,
+    color 160ms ease;
+}
+
+.cd-vad-btn:hover:not(:disabled) {
+  border-color: #4ADE80;
+  color: #ECFDF5;
+  background: rgba(22, 101, 52, 0.35);
+}
+
+.cd-vad-btn:focus-visible {
+  outline: 2.5px solid var(--brand-primary, #FACC15);
+  outline-offset: 2px;
+}
+
+.cd-vad-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.cd-vad-btn--active {
+  background: rgba(22, 163, 74, 0.25);
+  border-color: #4ADE80;
+  color: #BBF7D0;
+  box-shadow: 0 0 12px rgba(74, 222, 128, 0.22);
+}
+
+.cd-vad-btn--speaking {
+  background: rgba(220, 38, 38, 0.32);
+  border-color: #FCA5A5;
+  color: #FEE2E2;
+  box-shadow: 0 0 14px rgba(239, 68, 68, 0.4);
+}
+
 .cd-space-hint {
   display: inline-flex;
   align-items: center;
@@ -1191,10 +1248,23 @@ export const CommsDock: React.FC<CommsDockProps> = ({
   const chunksRef = useRef<Blob[]>([]);
   const chunksBytesRef = useRef<number>(0);
   const recordStartedAtRef = useRef<number>(0);
-  const holdSourceRef = useRef<"pointer" | "space" | null>(null);
+  const holdSourceRef = useRef<"pointer" | "space" | "vad" | null>(null);
   const isHoldActiveRef = useRef<boolean>(false);
   const tickerIntervalRef = useRef<number | null>(null);
   const maxDurationTimerRef = useRef<number | null>(null);
+
+  // Hands-Free Voice-Activated (VAD) mic refs & states
+  const [handsFreeEnabled, setHandsFreeEnabled] = useState<boolean>(false);
+  const [vadLevelPct, setVadLevelPct] = useState<number>(0);
+  const [isVadRecording, setIsVadRecording] = useState<boolean>(false);
+  const vadActiveRef = useRef<boolean>(false);
+  const vadRecordingRef = useRef<boolean>(false);
+  const vadLastLoudAtRef = useRef<number>(0);
+  const vadAudioCtxRef = useRef<AudioContext | null>(null);
+  const vadAnalyserRef = useRef<AnalyserNode | null>(null);
+  const vadPollIntervalRef = useRef<number | null>(null);
+  const isUploadingVoiceRef = useRef<boolean>(false);
+  const isPlayingIncomingRef = useRef<boolean>(false);
 
   const [isRecording, setIsRecording] = useState<boolean>(false);
   const [recordingElapsedMs, setRecordingElapsedMs] = useState<number>(0);
@@ -1314,6 +1384,49 @@ export const CommsDock: React.FC<CommsDockProps> = ({
     }
   }, []);
 
+  const stopHandsFreeVad = useCallback(
+    (releaseStream = true) => {
+      vadActiveRef.current = false;
+      vadRecordingRef.current = false;
+      if (vadPollIntervalRef.current !== null) {
+        window.clearInterval(vadPollIntervalRef.current);
+        vadPollIntervalRef.current = null;
+      }
+      if (
+        holdSourceRef.current === "vad" &&
+        mediaRecorderRef.current &&
+        mediaRecorderRef.current.state !== "inactive"
+      ) {
+        try {
+          mediaRecorderRef.current.stop();
+        } catch {
+          // Ignore stop errors
+        }
+      }
+      if (holdSourceRef.current === "vad") {
+        holdSourceRef.current = null;
+      }
+      vadAnalyserRef.current = null;
+      if (vadAudioCtxRef.current) {
+        try {
+          void vadAudioCtxRef.current.close();
+        } catch {
+          // Ignore close errors
+        }
+        vadAudioCtxRef.current = null;
+      }
+      if (releaseStream && !isHoldActiveRef.current) {
+        releaseMediaStream();
+      }
+      if (mountedRef.current) {
+        setHandsFreeEnabled(false);
+        setVadLevelPct(0);
+        setIsVadRecording(false);
+      }
+    },
+    [releaseMediaStream],
+  );
+
   const stopActivePlaybackNow = useCallback(() => {
     fetchAbortRef.current?.abort();
     fetchAbortRef.current = null;
@@ -1347,6 +1460,7 @@ export const CommsDock: React.FC<CommsDockProps> = ({
   useEffect(() => {
     return () => {
       isHoldActiveRef.current = false;
+      stopHandsFreeVad(false);
       clearRecordingTimers();
       if (
         mediaRecorderRef.current &&
@@ -1361,7 +1475,7 @@ export const CommsDock: React.FC<CommsDockProps> = ({
       releaseMediaStream();
       stopActivePlaybackNow();
     };
-  }, [clearRecordingTimers, releaseMediaStream, stopActivePlaybackNow]);
+  }, [clearRecordingTimers, releaseMediaStream, stopActivePlaybackNow, stopHandsFreeVad]);
 
   // Immediately silence audio & release mic whenever role forbids it
   useEffect(() => {
@@ -1371,6 +1485,7 @@ export const CommsDock: React.FC<CommsDockProps> = ({
     if (resolvedRole === "mute" || resolvedRole === null) {
       isHoldActiveRef.current = false;
       holdSourceRef.current = null;
+      stopHandsFreeVad(false);
       clearRecordingTimers();
       if (
         mediaRecorderRef.current &&
@@ -1386,9 +1501,11 @@ export const CommsDock: React.FC<CommsDockProps> = ({
       setIsRecording(false);
       setRecordingElapsedMs(0);
     }
-  }, [clearRecordingTimers, releaseMediaStream, resolvedRole, stopActivePlaybackNow]);
+  }, [clearRecordingTimers, releaseMediaStream, resolvedRole, stopActivePlaybackNow, stopHandsFreeVad]);
 
   const displayedPlayback = activePlaybackOverride ?? livePlayback;
+  isUploadingVoiceRef.current = isUploadingVoice;
+  isPlayingIncomingRef.current = Boolean(displayedPlayback);
 
   useEffect(() => {
     onPlaybackChange?.(displayedPlayback);
@@ -1674,6 +1791,280 @@ export const CommsDock: React.FC<CommsDockProps> = ({
     ],
   );
 
+  const startVadSegment = useCallback(
+    (stream: MediaStream) => {
+      if (
+        !mountedRef.current ||
+        !vadActiveRef.current ||
+        vadRecordingRef.current ||
+        isHoldActiveRef.current ||
+        isUploadingVoiceRef.current ||
+        (mediaRecorderRef.current &&
+          mediaRecorderRef.current.state !== "inactive")
+      ) {
+        return;
+      }
+      const roleNow = latestRoleRef.current;
+      if (roleNow !== "deaf" && roleNow !== "blind") {
+        return;
+      }
+      try {
+        const mimeType = resolveRecorderMimeType();
+        const options: MediaRecorderOptions = mimeType
+          ? { mimeType, audioBitsPerSecond: 32000 }
+          : { audioBitsPerSecond: 32000 };
+        const recorder = new MediaRecorder(stream, options);
+        const vadChunks: Blob[] = [];
+        let vadBytes = 0;
+        const startedAt = Date.now();
+
+        vadRecordingRef.current = true;
+        holdSourceRef.current = "vad";
+        recordStartedAtRef.current = startedAt;
+        vadLastLoudAtRef.current = startedAt;
+        mediaRecorderRef.current = recorder;
+
+        recorder.ondataavailable = (ev: BlobEvent) => {
+          if (ev.data && ev.data.size > 0) {
+            vadChunks.push(ev.data);
+            vadBytes += ev.data.size;
+            if (
+              vadBytes >= PTT_MAX_BYTES - 24576 &&
+              recorder.state === "recording"
+            ) {
+              try {
+                recorder.stop();
+              } catch {
+                // Ignore
+              }
+            }
+          }
+        };
+
+        recorder.onstop = () => {
+          vadRecordingRef.current = false;
+          if (holdSourceRef.current === "vad") {
+            holdSourceRef.current = null;
+          }
+          if (mediaRecorderRef.current === recorder) {
+            mediaRecorderRef.current = null;
+          }
+          const durationMs = Date.now() - startedAt;
+          if (mountedRef.current) {
+            setIsVadRecording(false);
+            if (!isHoldActiveRef.current) {
+              setIsRecording(false);
+              setRecordingElapsedMs(0);
+            }
+          }
+          const roleOnStop = latestRoleRef.current;
+          if (
+            !mountedRef.current ||
+            (roleOnStop !== "deaf" && roleOnStop !== "blind")
+          ) {
+            return;
+          }
+          if (durationMs < 350 || vadChunks.length === 0) {
+            return;
+          }
+          const blob = new Blob(vadChunks, { type: "audio/webm" });
+          if (blob.size > 0) {
+            void uploadRecordedClip(blob, durationMs);
+          }
+        };
+
+        recorder.onerror = () => {
+          vadRecordingRef.current = false;
+          if (holdSourceRef.current === "vad") {
+            holdSourceRef.current = null;
+          }
+          if (mountedRef.current) {
+            setIsVadRecording(false);
+            setIsRecording(false);
+          }
+        };
+
+        recorder.start(200);
+        if (mountedRef.current) {
+          setIsVadRecording(true);
+          setIsRecording(true);
+          setRecordingElapsedMs(0);
+        }
+      } catch {
+        vadRecordingRef.current = false;
+        if (holdSourceRef.current === "vad") {
+          holdSourceRef.current = null;
+        }
+      }
+    },
+    [uploadRecordedClip],
+  );
+
+  const toggleHandsFreeVad = useCallback(async () => {
+    if (vadActiveRef.current) {
+      stopHandsFreeVad(true);
+      if (mountedRef.current) {
+        setPttHintVi("Đã tắt Mic Rảnh Tay.");
+      }
+      return;
+    }
+    if (disabled || isMuteLocked || !canRoleSpeak) {
+      return;
+    }
+    if (
+      effectiveMicStatus === "insecure_http" ||
+      effectiveMicStatus === "unsupported"
+    ) {
+      setPttHintVi(
+        "Cần HTTPS (hoặc localhost) có Micro để bật Mic Rảnh Tay.",
+      );
+      return;
+    }
+    if (
+      typeof navigator === "undefined" ||
+      !navigator.mediaDevices ||
+      typeof navigator.mediaDevices.getUserMedia !== "function"
+    ) {
+      setDetectedMicStatus("unsupported");
+      return;
+    }
+
+    setInlineErrorVi(null);
+    setPttHintVi(null);
+
+    try {
+      let stream = mediaStreamRef.current;
+      const hasLiveTrack =
+        stream !== null &&
+        stream.active &&
+        stream.getAudioTracks().some((t) => t.readyState === "live");
+      if (!hasLiveTrack) {
+        releaseMediaStream();
+        stream = await navigator.mediaDevices.getUserMedia({
+          audio: {
+            echoCancellation: true,
+            noiseSuppression: true,
+            autoGainControl: true,
+          },
+        });
+        mediaStreamRef.current = stream;
+      }
+      if (!mountedRef.current || !stream) {
+        return;
+      }
+      if (detectedMicStatus !== "ready") {
+        setDetectedMicStatus("ready");
+      }
+
+      const AudioCtxCtor =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext?: typeof AudioContext })
+          .webkitAudioContext;
+      if (!AudioCtxCtor) {
+        setPttHintVi("Trình duyệt không hỗ trợ Web Audio API cho Mic Rảnh Tay.");
+        return;
+      }
+
+      const audioCtx = new AudioCtxCtor();
+      if (audioCtx.state === "suspended") {
+        await audioCtx.resume();
+      }
+      const source = audioCtx.createMediaStreamSource(stream);
+      const analyser = audioCtx.createAnalyser();
+      analyser.fftSize = 512;
+      source.connect(analyser);
+
+      vadAudioCtxRef.current = audioCtx;
+      vadAnalyserRef.current = analyser;
+      vadActiveRef.current = true;
+      vadRecordingRef.current = false;
+
+      if (mountedRef.current) {
+        setHandsFreeEnabled(true);
+        setPttHintVi("Mic Rảnh Tay đã bật — cứ nói tự nhiên, ngừng ~0.7s sẽ tự phát!");
+      }
+
+      const sampleBuf = new Uint8Array(analyser.fftSize);
+      const VAD_RMS_THRESHOLD = 0.022;
+      const VAD_SILENCE_STOP_MS = 750;
+      const VAD_MAX_SEGMENT_MS = 4500;
+
+      vadPollIntervalRef.current = window.setInterval(() => {
+        if (!mountedRef.current || !vadActiveRef.current || !vadAnalyserRef.current) {
+          return;
+        }
+        const liveStream = mediaStreamRef.current;
+        if (!liveStream || !liveStream.active) {
+          stopHandsFreeVad(true);
+          return;
+        }
+        vadAnalyserRef.current.getByteTimeDomainData(sampleBuf);
+        let sumSq = 0;
+        for (let i = 0; i < sampleBuf.length; i += 1) {
+          const norm = (sampleBuf[i] - 128) / 128;
+          sumSq += norm * norm;
+        }
+        const rms = Math.sqrt(sumSq / sampleBuf.length);
+        const pct = Math.min(100, Math.round((rms / 0.12) * 100));
+        setVadLevelPct(pct);
+
+        // Do not interfere while manual pointer/spacebar hold is active
+        if (isHoldActiveRef.current) {
+          return;
+        }
+
+        const now = Date.now();
+        if (!vadRecordingRef.current) {
+          // Pause trigger while incoming voice clip is playing to prevent speaker echo
+          if (isPlayingIncomingRef.current || isUploadingVoiceRef.current) {
+            return;
+          }
+          if (rms >= VAD_RMS_THRESHOLD) {
+            startVadSegment(liveStream);
+          }
+        } else {
+          if (recordStartedAtRef.current > 0) {
+            setRecordingElapsedMs(
+              Math.min(VAD_MAX_SEGMENT_MS, now - recordStartedAtRef.current),
+            );
+          }
+          if (rms >= VAD_RMS_THRESHOLD * 0.72) {
+            vadLastLoudAtRef.current = now;
+          }
+          const silentTooLong = now - vadLastLoudAtRef.current >= VAD_SILENCE_STOP_MS;
+          const hitMaxSegment = now - recordStartedAtRef.current >= VAD_MAX_SEGMENT_MS;
+          if (silentTooLong || hitMaxSegment) {
+            const rec = mediaRecorderRef.current;
+            if (rec && rec.state === "recording" && holdSourceRef.current === "vad") {
+              try {
+                rec.stop();
+              } catch {
+                vadRecordingRef.current = false;
+              }
+            }
+          }
+        }
+      }, 70);
+    } catch (err) {
+      stopHandsFreeVad(true);
+      if (mountedRef.current) {
+        const errName = err instanceof DOMException ? err.name : "";
+        setDetectedMicStatus(
+          errName === "NotFoundError" ? "no_device" : "permission_denied",
+        );
+      }
+    }
+  }, [
+    canRoleSpeak,
+    detectedMicStatus,
+    disabled,
+    effectiveMicStatus,
+    isMuteLocked,
+    releaseMediaStream,
+    startVadSegment,
+    stopHandsFreeVad,
+  ]);
+
   const handleRetryMicPermission = useCallback(async () => {
     if (
       typeof navigator === "undefined" ||
@@ -1734,7 +2125,7 @@ export const CommsDock: React.FC<CommsDockProps> = ({
           // Ignore
         }
       }
-      if (holdSourceRef.current === "pointer" || isRecording) {
+      if (holdSourceRef.current === "pointer") {
         stopHoldRecording();
       }
     },
@@ -2335,6 +2726,56 @@ export const CommsDock: React.FC<CommsDockProps> = ({
               )}
               <span>{pttButtonLabelVi}</span>
             </button>
+
+            {canRoleSpeak && (
+              <div className="cd-vad-row">
+                <button
+                  type="button"
+                  className={`cd-vad-btn ${
+                    handsFreeEnabled
+                      ? isVadRecording
+                        ? "cd-vad-btn--speaking"
+                        : "cd-vad-btn--active"
+                      : ""
+                  }`.trim()}
+                  disabled={
+                    disabled ||
+                    effectiveMicStatus === "insecure_http" ||
+                    effectiveMicStatus === "unsupported"
+                  }
+                  aria-pressed={handsFreeEnabled}
+                  data-testid="handsfree-vad-toggle"
+                  onClick={() => void toggleHandsFreeVad()}
+                >
+                  <MicWaveSvg size={15} />
+                  <span>
+                    {!handsFreeEnabled
+                      ? "Bật Mic Rảnh Tay (Tự thu khi nói)"
+                      : isVadRecording
+                        ? "ĐANG TỰ THU GIỌNG NÓI... (Ngừng nói tự gửi)"
+                        : "MIC RẢNH TAY ĐANG BẬT — Nói tự phát (Bấm tắt)"}
+                  </span>
+                </button>
+                {handsFreeEnabled && (
+                  <div
+                    className="cd-meter-track"
+                    aria-label="Mức âm lượng Micro rảnh tay"
+                  >
+                    <div
+                      className="cd-meter-fill"
+                      style={{
+                        width: `${Math.max(4, vadLevelPct)}%`,
+                        background: isVadRecording
+                          ? "#EF4444"
+                          : vadLevelPct >= 18
+                            ? "#4ADE80"
+                            : "#64748B",
+                      }}
+                    />
+                  </div>
+                )}
+              </div>
+            )}
 
             {isRecording && (
               <div className="cd-meter-track" aria-hidden="true">
