@@ -84,6 +84,20 @@ VOICE_ROUTING_MAP: dict[VoiceSenderRole, VoiceTargetRole] = {
     "blind": "mute",
 }
 
+
+def _can_role_hear_clip(clip: "StoredVoiceClip", viewer_role: str | None) -> bool:
+    """Return True if viewer_role is allowed to receive/play the voice clip.
+
+    - blind: hears Deaf's voice clips.
+    - mute:  hears BOTH Deaf's and Blind's voice clips (so Deaf can describe the bomb to Mute!).
+    - deaf / spectator / None: always False (Deaf is permanently deafened).
+    """
+    if viewer_role == "blind":
+        return clip.sender_role == "deaf" or clip.target_role == "blind"
+    if viewer_role == "mute":
+        return clip.sender_role in ("deaf", "blind") or clip.target_role == "mute"
+    return False
+
 _UNSET = object()
 
 
@@ -370,7 +384,7 @@ class CommsStore:
 
         if found is None:
             raise VoiceClipNotFoundError("Clip thoại không tồn tại hoặc đã hết hạn 60 giây.")
-        if found.target_role != viewer_role:
+        if not _can_role_hear_clip(found, viewer_role):
             raise CommsRoleForbiddenError(
                 "Clip thoại này không dành cho vai trò của bạn."
             )
@@ -407,7 +421,7 @@ class CommsStore:
             items = [
                 clip.to_meta()
                 for clip in self._voice_clips
-                if target_role is None or clip.target_role == target_role
+                if target_role is None or _can_role_hear_clip(clip, target_role)
             ]
         return items
 
@@ -685,9 +699,9 @@ class CommsStore:
                     voice_clips=[
                         clip.to_meta()
                         for clip in self._voice_clips
-                        if clip.target_role == "mute"
+                        if _can_role_hear_clip(clip, "mute")
                     ],
-                    quick_chats=[],
+                    quick_chats=list(self._quick_chats),
                     mute_gestures=list(self._mute_gestures),
                     svg_strokes=list(self._svg_strokes),
                     slap_events=list(self._slap_events),

@@ -129,6 +129,23 @@ export function canRoleReceiveVoice(
   return role === "blind" || role === "mute";
 }
 
+export function canRoleHearVoiceClip(
+  clip: { sender_role?: string; target_role?: string },
+  role: SeatRole | RoleViewType | null | undefined,
+): boolean {
+  if (role === "blind") {
+    return clip.target_role === "blind" || clip.sender_role === "deaf";
+  }
+  if (role === "mute") {
+    return (
+      clip.sender_role === "deaf" ||
+      clip.sender_role === "blind" ||
+      clip.target_role === "mute"
+    );
+  }
+  return false;
+}
+
 export function getVoiceSenderRoleLabelVi(role: VoiceSenderRole): string {
   return ROLE_META_VI[role]?.name ?? (role === "deaf" ? "Khỉ Điếc" : "Khỉ Mù");
 }
@@ -137,7 +154,7 @@ export function getVoiceTargetRoleLabelVi(
   senderRole: SeatRole | RoleViewType | null | undefined,
 ): string {
   if (senderRole === "deaf") {
-    return ROLE_META_VI.blind?.name ?? "Khỉ Mù";
+    return "Khỉ Mù & Khỉ Câm";
   }
   if (senderRole === "blind") {
     return ROLE_META_VI.mute?.name ?? "Khỉ Câm";
@@ -1091,7 +1108,7 @@ export function useWalkieTalkie(
         }
         setQueuedCount(playbackQueueRef.current.length);
 
-        if (nextClip.target_role !== effectiveRoleRef.current) {
+        if (!canRoleHearVoiceClip(nextClip, effectiveRoleRef.current)) {
           continue;
         }
 
@@ -1119,7 +1136,7 @@ export function useWalkieTalkie(
               !controller.signal.aborted &&
               mountedRef.current &&
               canRoleReceiveVoice(effectiveRoleRef.current) &&
-              nextClip.target_role === effectiveRoleRef.current
+              canRoleHearVoiceClip(nextClip, effectiveRoleRef.current)
             ) {
               await playAudioBlob(
                 blob,
@@ -1180,7 +1197,7 @@ export function useWalkieTalkie(
         : Date.now() / 1000;
 
     const matchingClips = voiceClips
-      .filter((clip) => clip.target_role === effectiveRole)
+      .filter((clip) => canRoleHearVoiceClip(clip, effectiveRole))
       .slice()
       .sort((a, b) => a.created_at - b.created_at);
 

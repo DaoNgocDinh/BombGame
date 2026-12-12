@@ -2014,14 +2014,11 @@ export const CommsDock: React.FC<CommsDockProps> = ({
       }
       const targetRole = asString(item.target_role);
       const senderRole = asString(item.sender_role);
-      if (targetRole) {
-        return targetRole === resolvedRole;
-      }
       if (resolvedRole === "blind") {
-        return senderRole === "deaf";
+        return senderRole === "deaf" || targetRole === "blind";
       }
       if (resolvedRole === "mute") {
-        return senderRole === "blind";
+        return senderRole === "deaf" || senderRole === "blind" || targetRole === "mute";
       }
       return false;
     });
@@ -2204,7 +2201,7 @@ export const CommsDock: React.FC<CommsDockProps> = ({
 
   const pttChannelBadgeVi = useMemo(() => {
     if (resolvedRole === "deaf") {
-      return "Khỉ Điếc → Khỉ Mù";
+      return "Khỉ Điếc → Khỉ Mù & Khỉ Câm";
     }
     if (resolvedRole === "blind") {
       return "Khỉ Mù → Khỉ Câm";
@@ -2236,7 +2233,7 @@ export const CommsDock: React.FC<CommsDockProps> = ({
       return "BỘ ĐÀM TẠM TẮT (DÙNG CHAT / CỬ CHỈ)";
     }
     return resolvedRole === "deaf"
-      ? "GIỮ ĐỂ NÓI VỚI KHỈ MÙ"
+      ? "GIỮ ĐỂ NÓI (KHỈ MÙ & KHỈ CÂM NGHE)"
       : "GIỮ ĐỂ NÓI VỚI KHỈ CÂM";
   }, [
     effectiveMicStatus,
@@ -2357,7 +2354,7 @@ export const CommsDock: React.FC<CommsDockProps> = ({
             <div className="cd-ptt-footer">
               {isMuteLocked ? (
                 <span style={{ color: "#FCA5A5" }}>
-                  Khỉ Câm chỉ nghe Khỉ Mù và ra hiệu bằng Cử chỉ / Vẽ SVG.
+                  Khỉ Câm nghe Khỉ Điếc &amp; Khỉ Mù, ra hiệu bằng Cử chỉ / Vẽ SVG.
                 </span>
               ) : canRoleSpeak ? (
                 <>
@@ -2388,7 +2385,7 @@ export const CommsDock: React.FC<CommsDockProps> = ({
                   : resolvedRole === "blind"
                     ? "Nghe Khỉ Điếc"
                     : resolvedRole === "mute"
-                      ? "Nghe Khỉ Mù"
+                      ? "Nghe Khỉ Điếc & Khỉ Mù"
                       : "Chờ nhận ghế"}
               </span>
             </div>
@@ -2440,7 +2437,7 @@ export const CommsDock: React.FC<CommsDockProps> = ({
                     {resolvedRole === "blind"
                       ? "Đang chờ tín hiệu thoại từ Khỉ Điếc..."
                       : resolvedRole === "mute"
-                        ? "Đang chờ tín hiệu thoại từ Khỉ Mù..."
+                        ? "Đang chờ tín hiệu thoại từ Khỉ Điếc hoặc Khỉ Mù..."
                         : "Chọn ghế Khỉ Mù hoặc Khỉ Câm để nghe bộ đàm"}
                   </div>
                   {lastHeardSummaryVi && (
@@ -2475,7 +2472,7 @@ export const CommsDock: React.FC<CommsDockProps> = ({
               >
                 <div className="cd-zone-header">
                   <label htmlFor="comms-quick-chat-input">
-                    Chat Chỉ Đạo Nhanh (Khỉ Điếc → Khỉ Mù)
+                    Chat Chỉ Đạo Nhanh (Khỉ Điếc → Cả đội)
                   </label>
                   <span
                     style={{
@@ -2499,7 +2496,7 @@ export const CommsDock: React.FC<CommsDockProps> = ({
                     maxLength={QUICK_CHAT_MAX_LENGTH}
                     value={chatText}
                     disabled={disabled || isSendingChat}
-                    placeholder="Nhập lệnh ngắn gọn cho Khỉ Mù (VD: Cắt dây số 2, Bấm nhả nút)..."
+                    placeholder="Nhập mô tả / lệnh cho Khỉ Mù & Khỉ Câm (VD: 4 dây đỏ-vàng, Cắt dây số 2)..."
                     onChange={(e) => {
                       setChatText(e.target.value);
                       if (chatValidationVi) {
@@ -2550,10 +2547,14 @@ export const CommsDock: React.FC<CommsDockProps> = ({
                   )}
                 </div>
               </form>
-            ) : resolvedRole === "blind" ? (
+            ) : resolvedRole === "blind" || resolvedRole === "mute" ? (
               <>
                 <div className="cd-zone-header">
-                  <span>Lệnh Văn Bản Dự Phòng Từ Khỉ Điếc</span>
+                  <span>
+                    {resolvedRole === "mute"
+                      ? "Mô Tả / Lệnh Từ Khỉ Điếc (Khỉ Câm chỉ đọc)"
+                      : "Lệnh Văn Bản Dự Phòng Từ Khỉ Điếc"}
+                  </span>
                   <span>{serverQuickChats.length} tin nhắn</span>
                 </div>
                 <div
@@ -2600,7 +2601,7 @@ export const CommsDock: React.FC<CommsDockProps> = ({
               <>
                 <div className="cd-zone-header">
                   <label htmlFor="comms-quick-chat-input">
-                    Chat Chỉ Đạo Nhanh (Khỉ Điếc → Khỉ Mù)
+                    Chat Chỉ Đạo Nhanh (Khỉ Điếc → Cả đội)
                   </label>
                   <span>{isMuteLocked ? "Khóa với Khỉ Câm" : "Chỉ dành cho Khỉ Điếc"}</span>
                 </div>
